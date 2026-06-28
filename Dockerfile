@@ -1,5 +1,7 @@
 FROM ros:humble-ros-base
 
+SHELL ["/bin/bash", "-c"]
+
 RUN useradd -u 1000 -d /home/bawars -m bawars
 
 RUN apt-get update \
@@ -20,6 +22,7 @@ RUN git clone -b v2.4.3 https://github.com/eProsima/Micro-XRCE-DDS-Agent.git /tm
 	&& cd / \
 	&& rm -rf /tmp/micro-xrce
 
+RUN mkdir -p /ros2_ws/src && chown -R bawars:bawars /ros2_ws
 
 USER bawars
 ENV USER=bawars
@@ -30,3 +33,10 @@ RUN git clone -b v1.17.0 https://github.com/PX4/PX4-Autopilot.git --recursive /h
 
 RUN echo "source /opt/ros/humble/setup.bash" >> ~/.bashrc
 RUN echo "[ -f /ros2_ws/install/setup.bash ] && source /ros2_ws/install/setup.bash" >> ~/.bashrc
+
+
+RUN git clone -b release/1.17 https://github.com/PX4/px4_msgs.git --recursive /ros2_ws/src/px4_msgs
+
+WORKDIR /ros2_ws
+
+RUN . /opt/ros/humble/setup.bash && colcon build
