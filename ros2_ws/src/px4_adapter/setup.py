@@ -24,6 +24,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
-        ],
+            "offboard_control = px4_adapter.offboard_control:main"
+            ],
     },
 )
