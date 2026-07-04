@@ -1,21 +1,47 @@
 import rclpy
-import numpy as np
 from rclpy.node import Node
 from px4_msgs.msg import OffboardControlMode, TrajectorySetpoint, VehicleCommand
 
+from enum import Enum, auto
+
+from px4_adapter.px4_constants import (
+                        PX4_BASE_MODE_CUSTOM,
+                        PX4_MAIN_MODE_OFFBOARD, 
+                        ARM, 
+                        DISARM,
+                        TARGET_SYSTEM_ID,
+                        SOURCE_SYSTEM_ID,
+                        MAV_COMP_ID_AUTOPILOT,
+                        SOURCE_COMPONENT_ID,
+                        )
+
+
+
+class FlightState(Enum):
+    """class for enumerating the flight states ahead of, during and post-offboarding"""
+    STARTING = auto()
+    OFFBOARD = auto()
+    LANDING = auto()
+
+
 class OffboardControl(Node):
     """ This node is responsible for preparing the PX4 firmware to hand over control to external machine"""
+
+
+    ACTIVATION_COUNT = 10
+    LANDING_COUNT = 100
 
     def __init__(self):
         super().__init__('offboard_control')    # node name
         self.get_logger().info('Offboard Control process initiated')
 
+
         timer_period = 0.1
         self.create_timer(timer_period, self.send_position_cmd)
 
         # publishers
-        self.offboard_mode_pub_ = self.create_publisher(OffboardControlMode, "/fmu/in/offboard_control_mode", 10)
-        self.traj_setpoint_pub_ = self.create_publisher(TrajectorySetpoint, "/fmu/in/trajectory_setpoint", 10)
+        self.offboard_mode_publisher = self.create_publisher(OffboardControlMode, "/fmu/in/offboard_control_mode", 10)
+        self.trajectory_setpoint_publisher = self.create_publisher(TrajectorySetpoint, "/fmu/in/trajectory_setpoint", 10)
         self.vehicle_command_pub_ = self.create_publisher(VehicleCommand, "/fmu/in/vehicle_command", 10)
 
         self.offboarding_counter = 0
@@ -23,21 +49,21 @@ class OffboardControl(Node):
 
         self.target_position = [0.0, 0.0, -5.0]
         
-        self.state = "STARTING"
+        self.state = FlightState.STARTING
+
 
     def get_timestamp_us(self):
         return self.get_clock().now().nanoseconds // 1000
 
-    def send_position_cmd(self):
-        
-        if self.state == "LANDING":
-            return
+    def publish_offboard_heartbeat(self) -> None:
+        """method for sending continous offboard message; signaling readiness for external takeover"""
 
         timestamp_us = self.get_timestamp_us()
 
         msg = OffboardControlMode()
         msg.timestamp = timestamp_us
-        msg.position = True
+        msg.position = True             # we signal that the takeover will involve spatial repositioning
+        
         msg.velocity = False
         msg.acceleration = False
         msg.attitude = False
@@ -45,27 +71,70 @@ class OffboardControl(Node):
         msg.thrust_and_torque = False
         msg.direct_actuator = False
 
-        pos_msg = TrajectorySetpoint()
-        pos_msg.timestamp = timestamp_us
-        pos_msg.position = self.target_position
+        self.offboard_mode_publisher.publish(msg)
 
-        self.offboard_mode_pub_.publish(msg)
-        self.traj_setpoint_pub_.publish(pos_msg)
 
-        if self.offboarding_counter == 10:
+    def publish_position_setpoint(self, position: list[float]):
+
+        msg = TrajectorySetpoint()
+
+        msg.timestamp = self.get_timestamp_us()
+        msg.position = position
+        
+        self.trajectory_setpoint_publisher.publish(msg)
+
+
+
+
+
+
+
+
+    def send_position_cmd(self):
+        
+        if self.state == FlightState.LANDING:
+            return
+
+        self.publish_offboard_heartbeat()   # send heartbeat signal for external takeover
+        self.publish_position_setpoint(self.target_position)
+
+
+        if self.state == FlightState.STARTING and self.offboarding_counter >= self.ACTIVATION_COUNT:
             self.initiate_offboard_mode()
             self.arm()
 
-
-        if self.offboarding_counter < 11:
+        if self.offboarding_counter < self.ACTIVATION_COUNT:
             self.offboarding_counter = self.offboarding_counter + 1
 
-        if self.landing_counter == 100:
+
+        if self.state == FlightState.OFFBOARD and self.landing_counter >= self.LANDING_COUNT:
             self.land()
 
-        if self.landing_counter < 100:
-            self.landing_counter += 1
+        if self.landing_counter < self.LANDING_COUNT:
+                self.landing_counter += 1
 
+
+
+
+
+
+    def initiate_offboard_mode(self) -> None:
+
+        self.publish_vehicle_cmd(VehicleCommand.VEHICLE_CMD_DO_SET_MODE, param1 = PX4_BASE_MODE_CUSTOM, param2 = PX4_MAIN_MODE_OFFBOARD)
+        self.get_logger().info('Switching to offboard mode')
+        self.state = FlightState.OFFBOARD
+
+
+    def arm(self):
+        """send command to engage arming"""
+        self.publish_vehicle_cmd(VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM, param1 = ARM) 
+        self.get_logger().info('Armament command sent')
+
+    def land(self):
+        """send command to initiate (auto/on-board) landing"""
+        self.state = FlightState.LANDING
+        self.publish_vehicle_cmd(VehicleCommand.VEHICLE_CMD_NAV_LAND)
+        self.get_logger().info("Command sent to Disengange OFFBOARD mode, engage auto LANDING mode")
 
 
     def publish_vehicle_cmd(self,
@@ -96,32 +165,14 @@ class OffboardControl(Node):
         msg.param6 = param6
         msg.param7 = param7
 
-        msg.target_system = 1
-        msg.target_component = 1
-        msg.source_system = 1
-        msg.source_component = 1
+        msg.target_system = TARGET_SYSTEM_ID
+        msg.target_component = MAV_COMP_ID_AUTOPILOT
+        msg.source_system = SOURCE_SYSTEM_ID
+        msg.source_component = SOURCE_COMPONENT_ID
 
         msg.from_external = True    # command comes from offboard/external source
 
         self.vehicle_command_pub_.publish(msg)
-
-
-    def initiate_offboard_mode(self) -> None:
-        self.publish_vehicle_cmd(VehicleCommand.VEHICLE_CMD_DO_SET_MODE, param1 = 1.0, param2 = 6.0)
-        self.get_logger().info('Switching to offboard mode')
-        self.state = "OFFBOARD"
-
-    def arm(self):
-        """send command to engage arming"""
-        self.publish_vehicle_cmd(VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM, param1 = 1.0) 
-        self.get_logger().info('Armament command sent')
-
-    def land(self):
-        """send command to initiate (auto/on-board) landing"""
-        self.state = "LANDING"
-        self.publish_vehicle_cmd(VehicleCommand.VEHICLE_CMD_NAV_LAND)
-        self.get_logger().info("Command sent to Disengange OFFBOARD mode, engage auto LANDING mode")
-
             
 def main(args=None):
     rclpy.init(args=args)
