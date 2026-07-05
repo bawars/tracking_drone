@@ -1,6 +1,8 @@
 import rclpy
 from rclpy.node import Node
-from px4_msgs.msg import OffboardControlMode, TrajectorySetpoint, VehicleCommand
+
+
+from px4_msgs.msg import OffboardControlMode, TrajectorySetpoint, VehicleCommand, VehicleCommandAck
 
 from enum import Enum, auto
 
@@ -13,6 +15,7 @@ from px4_adapter.px4_constants import (
                         SOURCE_SYSTEM_ID,
                         MAV_COMP_ID_AUTOPILOT,
                         SOURCE_COMPONENT_ID,
+                        PX4_SUB_QOS
                         )
 
 
@@ -43,6 +46,9 @@ class OffboardControl(Node):
         self.offboard_mode_publisher = self.create_publisher(OffboardControlMode, "/fmu/in/offboard_control_mode", 10)
         self.trajectory_setpoint_publisher = self.create_publisher(TrajectorySetpoint, "/fmu/in/trajectory_setpoint", 10)
         self.vehicle_command_pub_ = self.create_publisher(VehicleCommand, "/fmu/in/vehicle_command", 10)
+
+        # subscribers
+        self.vehicle_ack_subscriber = self.create_subscription(VehicleCommandAck, "/fmu/out/vehicle_command_ack", self.on_vehicle_ack, PX4_SUB_QOS)
 
         self.offboarding_counter = 0
         self.landing_counter = 0
@@ -82,12 +88,6 @@ class OffboardControl(Node):
         msg.position = position
         
         self.trajectory_setpoint_publisher.publish(msg)
-
-
-
-
-
-
 
 
     def send_position_cmd(self):
@@ -173,7 +173,14 @@ class OffboardControl(Node):
         msg.from_external = True    # command comes from offboard/external source
 
         self.vehicle_command_pub_.publish(msg)
-            
+
+
+
+    def on_vehicle_ack(self, msg):
+        """method for logging vehicle command acknowledgement"""
+        self.get_logger().info(f"ACK: command = {msg.command}, result={msg.result}")
+
+
 def main(args=None):
     rclpy.init(args=args)
     offboard_control = OffboardControl()

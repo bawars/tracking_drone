@@ -1,5 +1,7 @@
 # File for constants used to communicate with px4 firmware
 
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy, DurabilityPolicy
+
 # OFFBOARDING; PX4 <-> MAVLINK
 PX4_BASE_MODE_CUSTOM = 1.0   # param1 for "VEHICLE_CMD_DO_SET_MODE (176)"; tells MAVLINK (MAV_CMD_DO_SET_MODE (176) -> MAV_MODE_FLAG) that we are enabling CUSTOM mode.
 PX4_MAIN_MODE_OFFBOARD = 6.0 # param2 for "VEHICLE_CMD_DO_SET_MODE (176)"; tells PX4 that our main mode will be to OFFBOARD the vehicle, 
@@ -17,3 +19,10 @@ SOURCE_COMPONENT_ID = 1     # source_component: this offboard sender
 
 
 
+PX4_SUB_QOS = QoSProfile(
+    reliability = ReliabilityPolicy.BEST_EFFORT,
+    durability = DurabilityPolicy.TRANSIENT_LOCAL,
+    history = HistoryPolicy.KEEP_LAST,
+    depth = 10
+
+)
