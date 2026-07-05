@@ -15,21 +15,29 @@ from px4_adapter.px4_constants import (
                         SOURCE_SYSTEM_ID,
                         MAV_COMP_ID_AUTOPILOT,
                         SOURCE_COMPONENT_ID,
-                        PX4_SUB_QOS
+                        PX4_SUB_QOS,
+                        CMD_SET_MODE,
+                        CMD_ARM_DISARM,
+                        CMD_ACCEPTED,
+                        CMD_DENIED,
                         )
+
 
 
 
 class FlightState(Enum):
     """class for enumerating the flight states ahead of, during and post-offboarding"""
     STARTING = auto()
-    OFFBOARD = auto()
+    AWAITING_OFFBOARD_ACK = auto()
+    AWAITING_ARM_ACK = auto()
+    OFFBOARD_ACTIVE = auto()
+    FAILED = auto()
     LANDING = auto()
+
 
 
 class OffboardControl(Node):
     """ This node is responsible for preparing the PX4 firmware to hand over control to external machine"""
-
 
     ACTIVATION_COUNT = 10
     LANDING_COUNT = 100
@@ -56,10 +64,13 @@ class OffboardControl(Node):
         self.target_position = [0.0, 0.0, -5.0]
         
         self.state = FlightState.STARTING
+        self.ack_results = {}
+
 
 
     def get_timestamp_us(self):
         return self.get_clock().now().nanoseconds // 1000
+
 
     def publish_offboard_heartbeat(self) -> None:
         """method for sending continous offboard message; signaling readiness for external takeover"""
@@ -92,27 +103,87 @@ class OffboardControl(Node):
 
     def send_position_cmd(self):
         
-        if self.state == FlightState.LANDING:
+        if self.state in (FlightState.LANDING, FlightState.FAILED):
             return
 
+        
         self.publish_offboard_heartbeat()   # send heartbeat signal for external takeover
         self.publish_position_setpoint(self.target_position)
-
+        
 
         if self.state == FlightState.STARTING and self.offboarding_counter >= self.ACTIVATION_COUNT:
             self.initiate_offboard_mode()
-            self.arm()
+            return
 
+
+        elif self.state == FlightState.AWAITING_OFFBOARD_ACK:
+    
+
+            ack_mode = self.ack_results.get(CMD_SET_MODE, None)
+
+            if ack_mode is None:
+                return
+
+            elif ack_mode == CMD_ACCEPTED:   # request to offboard has been accepted
+                self.get_logger().info("Request to OFFBOARD accepted")
+                self.arm()
+                return
+
+            elif ack_mode == CMD_DENIED: # request to offboard has been DENIED by plant
+                self.get_logger().error("Request to OFFBOARD denied")
+                self.state = FlightState.FAILED
+                return
+
+            else:
+                self.get_logger().error("Request to OFFBOARD encountered error")
+                self.state = FlightState.FAILED
+                return
+
+
+
+        elif self.state == FlightState.AWAITING_ARM_ACK:
+
+
+            ack_arming = self.ack_results.get(CMD_ARM_DISARM, None)
+
+            if ack_arming is None:
+                return
+
+            elif ack_arming == CMD_ACCEPTED:
+                self.get_logger().info("Request to ARM accepted")
+                self.state = FlightState.OFFBOARD_ACTIVE
+                return
+
+            elif ack_arming == CMD_DENIED:
+                self.get_logger().error("Request to ARM denied")
+                self.state = FlightState.FAILED
+                return
+
+
+            else:
+                self.get_logger().error("Request to ARM encountered error")
+                self.state = FlightState.FAILED
+                return
+
+
+
+        elif self.state == FlightState.OFFBOARD_ACTIVE:
+
+            if self.landing_counter >= self.LANDING_COUNT:
+                self.land()
+                return
+
+            else:
+                self.landing_counter += 1
+                return
+
+
+
+        
+    
         if self.offboarding_counter < self.ACTIVATION_COUNT:
             self.offboarding_counter = self.offboarding_counter + 1
-
-
-        if self.state == FlightState.OFFBOARD and self.landing_counter >= self.LANDING_COUNT:
-            self.land()
-
-        if self.landing_counter < self.LANDING_COUNT:
-                self.landing_counter += 1
-
+            return
 
 
 
@@ -121,14 +192,16 @@ class OffboardControl(Node):
     def initiate_offboard_mode(self) -> None:
 
         self.publish_vehicle_cmd(VehicleCommand.VEHICLE_CMD_DO_SET_MODE, param1 = PX4_BASE_MODE_CUSTOM, param2 = PX4_MAIN_MODE_OFFBOARD)
-        self.get_logger().info('Switching to offboard mode')
-        self.state = FlightState.OFFBOARD
+        self.get_logger().info('Request for OFFBOARD mode initiated')
+        self.state = FlightState.AWAITING_OFFBOARD_ACK
+
 
 
     def arm(self):
         """send command to engage arming"""
         self.publish_vehicle_cmd(VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM, param1 = ARM) 
-        self.get_logger().info('Armament command sent')
+        self.get_logger().info('Request to ARM sent')
+        self.state = FlightState.AWAITING_ARM_ACK
 
     def land(self):
         """send command to initiate (auto/on-board) landing"""
@@ -179,6 +252,8 @@ class OffboardControl(Node):
     def on_vehicle_ack(self, msg):
         """method for logging vehicle command acknowledgement"""
         self.get_logger().info(f"ACK: command = {msg.command}, result={msg.result}")
+        self.ack_results[msg.command] = msg.result
+
 
 
 def main(args=None):
