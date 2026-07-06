@@ -10,6 +10,19 @@ RUN apt-get update \
 	&& chmod 0440 /etc/sudoers.d/bawars \
 	&& rm -rf /var/lib/apt/lists/*
 
+
+RUN apt-get update \
+    && apt-get install -y curl lsb-release gnupg ca-certificates \
+    && curl -fsSL https://packages.osrfoundation.org/gazebo.gpg \
+        -o /usr/share/keyrings/pkgs-osrf-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] https://packages.osrfoundation.org/gazebo/ubuntu-stable $(lsb_release -cs) main" \
+        > /etc/apt/sources.list.d/gazebo-stable.list \
+    && apt-get update \
+    && apt-get install -y ros-humble-ros-gzharmonic \
+    && rm -rf /var/lib/apt/lists/*
+
+
+
 RUN git clone -b v2.4.3 https://github.com/eProsima/Micro-XRCE-DDS-Agent.git /tmp/micro-xrce \
 	&& cd /tmp/micro-xrce \
 	&& mkdir build \

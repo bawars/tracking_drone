@@ -61,7 +61,7 @@ class OffboardControl(Node):
         self.offboarding_counter = 0
         self.landing_counter = 0
 
-        self.target_position = [0.0, 0.0, -5.0]
+        self.target_position = [0.0, 0.0, -5.0] # NED convention; up is NEGATIVE in z-direction
         
         self.state = FlightState.STARTING
         self.ack_results = {}
