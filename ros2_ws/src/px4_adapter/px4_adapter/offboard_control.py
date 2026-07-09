@@ -40,7 +40,7 @@ class OffboardControl(Node):
     """ This node is responsible for preparing the PX4 firmware to hand over control to external machine"""
 
     ACTIVATION_COUNT = 10
-    LANDING_COUNT = 100
+    LANDING_COUNT = 200
 
     def __init__(self):
         super().__init__('offboard_control')    # node name

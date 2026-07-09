@@ -44,6 +44,7 @@ ENV HOME=/home/bawars
 
 RUN git clone -b v1.17.0 https://github.com/PX4/PX4-Autopilot.git --recursive /home/bawars/PX4-Autopilot \
         && DEBIAN_FRONTEND=noninteractive bash /home/bawars/PX4-Autopilot/Tools/setup/ubuntu.sh --no-nuttx
+        
 
 RUN echo "source /opt/ros/humble/setup.bash" >> ~/.bashrc
 RUN echo "source /opt/ros2_deps/install/setup.bash" >> ~/.bashrc
@@ -54,3 +55,6 @@ RUN git clone -b release/1.17 https://github.com/PX4/px4_msgs.git --recursive /o
 WORKDIR /opt/ros2_deps
 
 RUN . /opt/ros/humble/setup.bash && colcon build
+
+
+RUN pip uninstall -y numpy
