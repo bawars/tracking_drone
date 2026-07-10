@@ -1,0 +1,21 @@
+# FILE FOR CONSTANTS/MAGIC STRINGS as they pertain to perception package / target detection
+
+H_LOW = "h_low"
+H_HIGH = "h_high"
+
+S_LOW = "s_low"
+S_HIGH = "s_high"
+
+V_LOW = "v_low"
+V_HIGH = "v_high"
+
+
+# HSV color transform
+# *_DEFUALT = (low, high)
+H_DEFAULT = (0, 10)
+S_DEFAULT = (150, 255)
+V_DEFAULT = (50, 255)
+
+# valid valueus as per CVOpen
+H_LIMITS = (0, 179) # hue
+SV_LIMITS = (0, 255) # saturation, v

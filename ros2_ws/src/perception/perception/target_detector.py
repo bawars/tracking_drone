@@ -9,20 +9,11 @@ from cv_bridge import CvBridge
 
 from sensor_msgs.msg import Image
 from drone_interfaces.msg import TargetMeasurement
+from rcl_interfaces.msg import SetParametersResult
 
 from rclpy.qos import qos_profile_sensor_data
 
-
-
-#temp constants we will move to separate file
-h_low, h_high = 0, 10
-s_low, s_high = 150, 255
-v_low, v_high = 50, 255
-
-
-lb_hsv = np.array([h_low, s_low, v_low])
-ub_hsv = np.array([h_high, s_high, v_high])
-
+from perception.perception_constants import H_DEFAULT, S_DEFAULT, V_DEFAULT, H_LIMITS, SV_LIMITS, H_LOW, H_HIGH, S_LOW, S_HIGH, V_LOW, V_HIGH
 
 class TargetDetector(Node):
 
@@ -38,24 +29,101 @@ class TargetDetector(Node):
 
 
         #target_meas. publisher
-
         self.target_measurement_publisher = self.create_publisher(TargetMeasurement, 
                                                                 '/target_measurement', 
                                                                 10)
-
 
         
         self.bridge = CvBridge()    # opencv - ros bridge
 
 
         self._frame_saved = False # memory flag
-
         self._frame_count = 0
+
+        #hsv threshold values
+        self.declare_parameter(H_LOW, H_DEFAULT[0]) # h
+        self.declare_parameter(H_HIGH, H_DEFAULT[1])
+
+        self.declare_parameter(S_LOW, S_DEFAULT[0]) # s
+        self.declare_parameter(S_HIGH, S_DEFAULT[1])
+
+        self.declare_parameter(V_LOW, V_DEFAULT[0]) # v
+        self.declare_parameter(V_HIGH, V_DEFAULT[1])
+
+
+        self._hsv_config = {
+            H_LOW:  self.get_parameter(H_LOW).value,
+            H_HIGH: self.get_parameter(H_HIGH).value,
+            S_LOW: self.get_parameter(S_LOW).value,
+            S_HIGH: self.get_parameter(S_HIGH).value,
+            V_LOW: self.get_parameter(V_LOW).value,
+            V_HIGH:  self.get_parameter(V_HIGH).value
+        }
+        
+        # validate initial hsv config
+        if not self._valid_hsv_config(self._hsv_config):
+            raise ValueError(f"Invalid startup HSV parametrers: {self._hsv_config}")
+
+        # if hsv config valid, --> build lb, ub arrays
+        self._build_hsv_arrays()
+
+        self.add_on_set_parameters_callback(self.on_parameter_change)
+        
+
+    def _build_hsv_arrays(self) -> None:
+
+        self._lb_hsv = np.array(
+            [
+            self._hsv_config[H_LOW],
+            self._hsv_config[S_LOW],
+            self._hsv_config[V_LOW],
+            ])
+
+
+        self._ub_hsv = np.array(
+            [
+            self._hsv_config[H_HIGH],
+            self._hsv_config[S_HIGH],
+            self._hsv_config[V_HIGH],
+            ])
+
+
+
+
+    def on_parameter_change(self, proposed_parameters) -> SetParametersResult:
+
+        candidate_config = self._hsv_config.copy()
+
+        for param in proposed_parameters:
+
+            if param.name in candidate_config:
+                candidate_config[param.name] = param.value
+
+        if not self._valid_hsv_config():
+            return SetParametersResult(successful = False, reason = "HSV configuration invalid")
+
+        self._hsv_config = candidate_config
+        self._build_hsv_arrays()      
+
+        return SetParametersResult(successful=True)
+
+
+    def _valid_hsv_config(self, config: dict):
+        """helper to validate hsv configs at startup and runtime"""
+
+        return (
+            H_LIMITS[0] <= config[H_LOW] <= config[H_HIGH] <= H_LIMITS[1]
+            and
+            SV_LIMITS[0] <= config[S_LOW] <= config[S_HIGH] <= SV_LIMITS[1]
+            and
+            SV_LIMITS[0] <= config[V_LOW] <= config[V_HIGH] <= SV_LIMITS[1]
+            )
+
 
 
     def on_image(self, image_msg: Image) -> None:
-
-
+        """callback method for reading/subscribing to camera image and publishing it as TargetMeasurement.
+        Involves target detection via HSV-threshold and masking and applies a boundary rectangle"""
 
         img = self.bridge.imgmsg_to_cv2(image_msg, desired_encoding = 'rgb8') # convert msg to array    # notice, RGB order. opencv has BGR order
 
@@ -63,11 +131,8 @@ class TargetDetector(Node):
         
         img_hsv = cv2.cvtColor(img, cv2.COLOR_RGB2HSV) #convert RBG array into HSV for more robust detection and tracking
 
-        red_mask = cv2.inRange(img_hsv, lb_hsv, ub_hsv) # returns a binary (black/white) mask for objects in our defined hsv-span
+        red_mask = cv2.inRange(img_hsv, self._lb_hsv, self._ub_hsv) # returns a binary (black/white) mask for objects in our defined hsv-span
 
-
-        self.get_logger().info(f"red pixels: {cv2.countNonZero(red_mask)}")
-        cv2.imwrite('/ros2_ws/.misc/raw.png', img_bgr)
         
         contours, _ = cv2.findContours(image = red_mask, mode = cv2.RETR_EXTERNAL, method = cv2.CHAIN_APPROX_SIMPLE)   # returns a list of all distinct boudnaries (=contours) in red_mask, and hierarchy (image topology)
 
@@ -88,7 +153,7 @@ class TargetDetector(Node):
 
         self._frame_count += 1
 
-        if self._frame_count % 120 == 0:
+        if self._frame_count % 48 == 0:
             cv2.imwrite('/ros2_ws/.misc/annotated.png', img_bgr)
 
 
@@ -120,8 +185,6 @@ class TargetDetector(Node):
         measurement.confidence = float(fill_ratio)    #placeholder
 
         self.target_measurement_publisher.publish(measurement)
-
-
 
 
 
