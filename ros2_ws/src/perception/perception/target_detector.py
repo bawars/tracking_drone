@@ -131,10 +131,6 @@ class TargetDetector(Node):
         self.add_on_set_parameters_callback(self.on_parameter_change)
         
 
-        # temp. annotation save functonality
-        self._latest_annotated_save = self.get_clock().now()
-        self._save_count = 0
-
 
     def _build_hsv_arrays(self) -> None:
 
@@ -225,18 +221,6 @@ class TargetDetector(Node):
         self.target_measurement_publisher.publish(measurement)
         self.target_annotation_publisher.publish(annotated_msg)
 
-        #### temp
-        now = self.get_clock().now()
-        duration = now - self._latest_annotated_save
-        
-        elapsed = duration.nanoseconds / 1e9
-        
-        if elapsed >= 5:
-            annotated_bgr = cv2.cvtColor(annotated_rgb, cv2.COLOR_RGB2BGR)
-            annotated_saved = cv2.imwrite(f'/ros2_ws/.misc/annotated_bgr_{self._save_count}.png', annotated_bgr)
-            if annotated_saved:
-                self._save_count += 1
-                self._latest_annotated_save = now
 
 
 
