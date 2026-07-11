@@ -40,7 +40,7 @@ class OffboardControl(Node):
     """ This node is responsible for preparing the PX4 firmware to hand over control to external machine"""
 
     ACTIVATION_COUNT = 10
-    LANDING_COUNT = 200
+    LANDING_COUNT = 100
 
     def __init__(self):
         super().__init__('offboard_control')    # node name
@@ -65,6 +65,9 @@ class OffboardControl(Node):
         
         self.state = FlightState.STARTING
         self.ack_results = {}
+
+        self.declare_parameter('auto_land', True)
+        self.auto_land = self.get_parameter('auto_land').value
 
 
 
@@ -97,6 +100,7 @@ class OffboardControl(Node):
 
         msg.timestamp = self.get_timestamp_us()
         msg.position = position
+        msg.yaw = float('nan') # temp
         
         self.trajectory_setpoint_publisher.publish(msg)
 
@@ -169,13 +173,16 @@ class OffboardControl(Node):
 
         elif self.state == FlightState.OFFBOARD_ACTIVE:
 
+            if not self.auto_land:
+                return  # continue to hover
+
             if self.landing_counter >= self.LANDING_COUNT:
                 self.land()
-                return
 
             else:
                 self.landing_counter += 1
-                return
+
+            return
 
 
 
