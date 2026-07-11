@@ -66,7 +66,7 @@ class OffboardControl(Node):
         self.state = FlightState.STARTING
         self.ack_results = {}
 
-        self.declare_parameter('auto_land', True)
+        self.declare_parameter('auto_land', False)
         self.auto_land = self.get_parameter('auto_land').value
 
 
