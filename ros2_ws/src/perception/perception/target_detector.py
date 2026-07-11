@@ -15,30 +15,91 @@ from rclpy.qos import qos_profile_sensor_data
 
 from perception.perception_constants import H_DEFAULT, S_DEFAULT, V_DEFAULT, H_LIMITS, SV_LIMITS, H_LOW, H_HIGH, S_LOW, S_HIGH, V_LOW, V_HIGH
 
+
+from typing import NamedTuple
+
+
+class Detection(NamedTuple):
+    x: int
+    y: int
+    width: int
+    height: int
+    confidence: float
+
+
+def detect(
+    img_rgb: np.ndarray,
+    lower_hsv: np.ndarray,
+    upper_hsv: np.ndarray,
+    ) -> Detection | None:
+    """standalone function for detecting target ROI and confidence"""
+
+
+    img_hsv = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2HSV)  # turn rbg into hsv
+
+    mask = cv2.inRange(img_hsv, lower_hsv, upper_hsv) # apply mask to objects in our defined hsv_span (hsv arrays)
+
+    contours, _ = cv2.findContours(image = mask, mode = cv2.RETR_EXTERNAL, method = cv2.CHAIN_APPROX_SIMPLE) # returns a list of all distinct contours (and 2nd output _ is image topology)
+
+    if not contours:
+        return None
+
+    max_contour = max(contours, key=cv2.contourArea)   # sort contours by cv2 method contourArea, grab maximal one
+    x,y,w,h = cv2.boundingRect(max_contour)     # highlight ROI; x,y offsets + width and height
+
+
+    contour_area = cv2.contourArea(max_contour)
+    box_area = w*h
+    confidence = float(contour_area / box_area)    # TEMPORARY confidence proxy; not final 
+
+    return Detection(x = x, y=y, width = w, height = h, confidence = confidence)
+
+
+
+def draw_detection(
+    img_rgb: np.ndarray,
+    detection: Detection,
+    ) -> np.ndarray:
+
+    annotated = img_rgb.copy()  # openCV drawings modify original img --> make copy
+
+    pt1 = (detection.x, detection.y)
+
+    pt2 = (
+        detection.x + detection.width,
+        detection.y + detection.height)
+
+
+    cv2.rectangle(annotated, pt1, pt2, (0, 255,0), 2)
+
+    return annotated
+
+
+
+
+
 class TargetDetector(Node):
 
     def __init__(self):
 
         super().__init__("target_detector") # node name
     
-        # subscribe to imgs
+        # subscribers
         self.image_subscriber = self.create_subscription(msg_type=Image, 
         topic='/front_camera/image_raw', 
         callback=self.on_image, 
         qos_profile = qos_profile_sensor_data)    # msg type, topic name, subcr. policy
 
 
-        #target_meas. publisher
+        #publishers
         self.target_measurement_publisher = self.create_publisher(TargetMeasurement, 
                                                                 '/target_measurement', 
                                                                 10)
-
+        self.target_annotation_publisher = self.create_publisher(Image,
+                                                                '/target_detector/image_annotated',
+                                                                10)
         
         self.bridge = CvBridge()    # opencv - ros bridge
-
-
-        self._frame_saved = False # memory flag
-        self._frame_count = 0
 
         #hsv threshold values
         self.declare_parameter(H_LOW, H_DEFAULT[0]) # h
@@ -62,13 +123,18 @@ class TargetDetector(Node):
         
         # validate initial hsv config
         if not self._valid_hsv_config(self._hsv_config):
-            raise ValueError(f"Invalid startup HSV parametrers: {self._hsv_config}")
+            raise ValueError(f"Invalid startup HSV parameters: {self._hsv_config}")
 
         # if hsv config valid, --> build lb, ub arrays
         self._build_hsv_arrays()
 
         self.add_on_set_parameters_callback(self.on_parameter_change)
         
+
+        # temp. annotation save functonality
+        self._latest_annotated_save = self.get_clock().now()
+        self._save_count = 0
+
 
     def _build_hsv_arrays(self) -> None:
 
@@ -99,7 +165,7 @@ class TargetDetector(Node):
             if param.name in candidate_config:
                 candidate_config[param.name] = param.value
 
-        if not self._valid_hsv_config():
+        if not self._valid_hsv_config(candidate_config):
             return SetParametersResult(successful = False, reason = "HSV configuration invalid")
 
         self._hsv_config = candidate_config
@@ -108,7 +174,7 @@ class TargetDetector(Node):
         return SetParametersResult(successful=True)
 
 
-    def _valid_hsv_config(self, config: dict):
+    def _valid_hsv_config(self, config: dict) -> None:
         """helper to validate hsv configs at startup and runtime"""
 
         return (
@@ -122,71 +188,55 @@ class TargetDetector(Node):
 
 
     def on_image(self, image_msg: Image) -> None:
-        """callback method for reading/subscribing to camera image and publishing it as TargetMeasurement.
-        Involves target detection via HSV-threshold and masking and applies a boundary rectangle"""
+        """callback method for reading/subscribing to camera image and publishing it 
+        as TargetMeasurement along with annotated image.
 
-        img = self.bridge.imgmsg_to_cv2(image_msg, desired_encoding = 'rgb8') # convert msg to array    # notice, RGB order. opencv has BGR order
+        pixel in --> ROI + confidence + annotation out;
+        ROS boundary"""
 
-        img_bgr = cv2.cvtColor(img, cv2.COLOR_RGB2BGR) #convert RBG array into HSV for more robust detection and tracking
+        img_rgb = self.bridge.imgmsg_to_cv2(image_msg, desired_encoding = 'rgb8') # convert msg to array    # notice, RGB order. opencv has BGR order
+   
+
+        detection = detect(
+            img_rgb= img_rgb,
+            lower_hsv = self._lb_hsv,
+            upper_hsv = self._ub_hsv,
+        )
         
-        img_hsv = cv2.cvtColor(img, cv2.COLOR_RGB2HSV) #convert RBG array into HSV for more robust detection and tracking
-
-        red_mask = cv2.inRange(img_hsv, self._lb_hsv, self._ub_hsv) # returns a binary (black/white) mask for objects in our defined hsv-span
-
-        
-        contours, _ = cv2.findContours(image = red_mask, mode = cv2.RETR_EXTERNAL, method = cv2.CHAIN_APPROX_SIMPLE)   # returns a list of all distinct boudnaries (=contours) in red_mask, and hierarchy (image topology)
-
-        if not contours:
-            self.get_logger().info("No contours found")
+        if detection is None:
+            self.get_logger().debug("No target detected")
             return
 
 
+        annotated_rgb = draw_detection(img_rgb, detection)
+        annotated_msg = self.bridge.cv2_to_imgmsg(annotated_rgb, encoding='rgb8')
 
-     
-        max_contour = max(contours, key=cv2.contourArea)    # return only the biggest contour
-        x,y,w,h = cv2.boundingRect(max_contour)                 # compute ^ the smallest uprigt rectangle enclosing our contour in full, save its edge points/dimensions
-
-        pt1 = (x,y)
-        pt2 = (x+w, y+h)
-        
-        cv2.rectangle(img_bgr, pt1, pt2, (0,255,0), 2)
-
-        self._frame_count += 1
-
-        if self._frame_count % 48 == 0:
-            cv2.imwrite('/ros2_ws/.misc/annotated.png', img_bgr)
-
-
-
-
-
-        if not self._frame_saved:
-            img_save = cv2.imwrite('/ros2_ws/.misc/saved_img.png', img_bgr)
-            # img_save = cv2.imwrite('/ros2_ws/.misc/red_img.png', red_mask)
-
-            if img_save:
-                self._frame_saved = True
-            else:
-                self.get_logger().warning("save failed")
-
-
-        # self.get_logger().info(f'array dimensions: {image.shape}')
+        annotated_msg.header = image_msg.header
 
         measurement = TargetMeasurement()
-
+        
         measurement.header = image_msg.header
-        measurement.roi.x_offset = x
-        measurement.roi.y_offset = y
-        measurement.roi.width = w
-        measurement.roi.height = h
-
-        fill_ratio = cv2.contourArea(max_contour) / (w*h)
-
-        measurement.confidence = float(fill_ratio)    #placeholder
+        measurement.roi.x_offset = detection.x
+        measurement.roi.y_offset = detection.y
+        measurement.roi.width = detection.width
+        measurement.roi.height = detection.height
+        measurement.confidence = detection.confidence 
 
         self.target_measurement_publisher.publish(measurement)
+        self.target_annotation_publisher.publish(annotated_msg)
 
-
+        #### temp
+        now = self.get_clock().now()
+        duration = now - self._latest_annotated_save
+        
+        elapsed = duration.nanoseconds / 1e9
+        
+        if elapsed >= 5:
+            annotated_bgr = cv2.cvtColor(annotated_rgb, cv2.COLOR_RGB2BGR)
+            annotated_saved = cv2.imwrite(f'/ros2_ws/.misc/annotated_bgr_{self._save_count}.png', annotated_bgr)
+            if annotated_saved:
+                self._save_count += 1
+                self._latest_annotated_save = now
 
 
 
