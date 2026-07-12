@@ -7,17 +7,26 @@ gz_path_camera_info = gz_path_camera + '/camera_info'
 
 def generate_launch_description():
 
-    return LaunchDescription([
-        Node(
-            package='ros_gz_bridge',
-            executable='parameter_bridge',
-            arguments=[gz_path_image +'@sensor_msgs/msg/Image@gz.msgs.Image'],
-            remappings=[(gz_path_image, '/front_camera/image_raw')]
-        ),
-        Node(
-            package='ros_gz_bridge',
-            executable='parameter_bridge',
-            arguments=[gz_path_camera_info + '@sensor_msgs/msg/CameraInfo@gz.msgs.CameraInfo'],
-            remappings= [(gz_path_camera_info, '/front_camera/camera_info')]
-        )
-    ])
+    launch_description = LaunchDescription()
+
+    image_bridge_remap = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        name = 'image_bridge',
+        arguments=[gz_path_image +'@sensor_msgs/msg/Image@gz.msgs.Image'],
+        remappings=[(gz_path_image, '/front_camera/image_raw')]
+    )
+
+    camera_info_bridge_remap = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        name = 'camera_info_bridge',
+        arguments=[gz_path_camera_info + '@sensor_msgs/msg/CameraInfo@gz.msgs.CameraInfo'],
+        remappings= [(gz_path_camera_info, '/front_camera/camera_info')]
+    )
+
+    launch_description.add_action(image_bridge_remap)
+    launch_description.add_action(camera_info_bridge_remap)
+
+
+    return launch_description
