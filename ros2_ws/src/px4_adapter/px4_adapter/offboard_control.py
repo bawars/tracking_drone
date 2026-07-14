@@ -35,6 +35,64 @@ class FlightState(Enum):
     LANDING = auto()
 
 
+class FlightAction(Enum):
+    REQUEST_OFFBOARD = auto()
+    REQUEST_ARM = auto()
+    REQUEST_LAND = auto()
+
+
+
+class FlightSequence:
+    """Class for a fligt states; current state, branching/conditional logic, ROS-independent"""
+    def __init__(self, *, offboarding_endcount: int = 10, landing_endcount: int = 100, auto_land: bool = False):
+
+        self.current_state = FlightState.STARTING
+        self.offboarding_endcount = offboarding_endcount
+        self.landing_endcount = landing_endcount
+        self.auto_land = auto_land
+
+        self.offboarding_counter = 0
+        self.landing_counter = 0
+
+    
+    def continue_stream_setpoint(self) -> Bool:
+        """if True --> continue streaming setpoint position"""
+        return self.current_state not in (FlightState.LANDING, FlightState.FAILED)
+
+    
+    def on_timer_advancement(self) -> FlightAction | None:
+        """advance the sequence given current f lightstate"""
+
+        if self.current_state == FlightState.STARTING:
+            self.offboarding_counter += 1
+
+
+            if self.offboarding_counter >= self.offboarding_endcount:
+                 self.current_state = FlightState.AWAITING_OFFBOARD_ACK
+                 return FlightAction.REQUEST_OFFBOARD
+
+
+        elif self.current_state == FlightState.OFFBOARD_ACTIVE:
+            if not self.auto_land:
+                return None
+
+            self.landing_counter += 1
+
+            if self.landing_counter >= self.landing_endcount:
+                self.current_state = FlightState.LANDING
+                return FlightAction.REQUEST_LAND
+
+
+        return None
+
+
+
+
+
+
+
+
+
 
 class OffboardControl(Node):
     """ This node is responsible for preparing the PX4 firmware to hand over control to external machine"""
@@ -58,8 +116,7 @@ class OffboardControl(Node):
         # subscribers
         self.vehicle_ack_subscriber = self.create_subscription(VehicleCommandAck, "/fmu/out/vehicle_command_ack", self.on_vehicle_ack, PX4_SUB_QOS)
 
-        self.offboarding_counter = 0
-        self.landing_counter = 0
+
 
         self.target_position = [0.0, 0.0, -5.0] # NED convention; up is NEGATIVE in z-direction
         
