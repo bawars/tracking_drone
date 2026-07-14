@@ -4,3 +4,6 @@ build/
 install/
 log/
 .misc/
+core/
+core.*
+core
