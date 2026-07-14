@@ -19,6 +19,7 @@ RUN apt-get update \
         > /etc/apt/sources.list.d/gazebo-stable.list \
     && apt-get update \
     && apt-get install -y ros-humble-ros-gzharmonic \
+    && apt-get install -y ros-humble-rqt-image-view \
     && rm -rf /var/lib/apt/lists/*
 
 
