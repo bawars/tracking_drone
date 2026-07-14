@@ -65,17 +65,17 @@ def generate_launch_description():
 
 
 
-    px4_process = ExecuteProcess(
-        cmd = ['make', 'px4_sitl', 'gz_x500_depth'],
-        cwd = px4_path,
-        additional_env = {
-            'PX4_GZ_STANDALONE': '1',
-            'PX4_GZ_WORLD': 'tracking',
-            'PX4_GZ_MODELS': px4_models_path,
-        },
-        output = 'screen'
+    # px4_process = ExecuteProcess(
+    #     cmd = ['make', 'px4_sitl', 'gz_x500_depth'],
+    #     cwd = px4_path,
+    #     additional_env = {
+    #         'PX4_GZ_STANDALONE': '1',
+    #         'PX4_GZ_WORLD': 'tracking',
+    #         'PX4_GZ_MODELS': px4_models_path,
+    #     },
+    #     output = 'screen'
 
-    )
+    # )
 
     camera_bridge_launch = IncludeLaunchDescription(
         
@@ -109,7 +109,7 @@ def generate_launch_description():
     )
 
     launch_description.add_action(gz_server_process)
-    launch_description.add_action(px4_process)
+    # launch_description.add_action(px4_process)
     launch_description.add_action(camera_bridge_launch)
     launch_description.add_action(micro_xrce_launch)
     launch_description.add_action(target_detector_node)
