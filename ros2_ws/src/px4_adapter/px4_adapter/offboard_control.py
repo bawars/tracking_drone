@@ -2,9 +2,19 @@ import rclpy
 from rclpy.node import Node
 
 
-from px4_msgs.msg import OffboardControlMode, TrajectorySetpoint, VehicleCommand, VehicleCommandAck
+from px4_msgs.msg import (OffboardControlMode, 
+                            TrajectorySetpoint, 
+                            VehicleCommand, 
+                            VehicleCommandAck
+                        )
 
-from enum import Enum, auto
+
+from px4_adapter.flight_sequence import (
+    FlightAction,
+    FlightSequence,
+    FlightState,
+    AckOutcome
+)
 
 from px4_adapter.px4_constants import (
                         PX4_BASE_MODE_CUSTOM,
@@ -18,95 +28,34 @@ from px4_adapter.px4_constants import (
                         PX4_SUB_QOS,
                         CMD_SET_MODE,
                         CMD_ARM_DISARM,
-                        CMD_ACCEPTED,
-                        CMD_DENIED,
                         )
 
 
 
-
-class FlightState(Enum):
-    """class for enumerating the flight states ahead of, during and post-offboarding"""
-    STARTING = auto()
-    AWAITING_OFFBOARD_ACK = auto()
-    AWAITING_ARM_ACK = auto()
-    OFFBOARD_ACTIVE = auto()
-    FAILED = auto()
-    LANDING = auto()
-
-
-class FlightAction(Enum):
-    REQUEST_OFFBOARD = auto()
-    REQUEST_ARM = auto()
-    REQUEST_LAND = auto()
-
-
-
-class FlightSequence:
-    """Class for a fligt states; current state, branching/conditional logic, ROS-independent"""
-    def __init__(self, *, offboarding_endcount: int = 10, landing_endcount: int = 100, auto_land: bool = False):
-
-        self.current_state = FlightState.STARTING
-        self.offboarding_endcount = offboarding_endcount
-        self.landing_endcount = landing_endcount
-        self.auto_land = auto_land
-
-        self.offboarding_counter = 0
-        self.landing_counter = 0
-
-    
-    def continue_stream_setpoint(self) -> Bool:
-        """if True --> continue streaming setpoint position"""
-        return self.current_state not in (FlightState.LANDING, FlightState.FAILED)
-
-    
-    def on_timer_advancement(self) -> FlightAction | None:
-        """advance the sequence given current f lightstate"""
-
-        if self.current_state == FlightState.STARTING:
-            self.offboarding_counter += 1
-
-
-            if self.offboarding_counter >= self.offboarding_endcount:
-                 self.current_state = FlightState.AWAITING_OFFBOARD_ACK
-                 return FlightAction.REQUEST_OFFBOARD
-
-
-        elif self.current_state == FlightState.OFFBOARD_ACTIVE:
-            if not self.auto_land:
-                return None
-
-            self.landing_counter += 1
-
-            if self.landing_counter >= self.landing_endcount:
-                self.current_state = FlightState.LANDING
-                return FlightAction.REQUEST_LAND
-
-
-        return None
-
-
-
-
-
-
-
-
-
-
 class OffboardControl(Node):
-    """ This node is responsible for preparing the PX4 firmware to hand over control to external machine"""
 
-    ACTIVATION_COUNT = 10
-    LANDING_COUNT = 100
+    """ROS interface; responsible for communicating with PX4 firmware;
+    prepares for offboarding mode"""
+
+    OFFBORDING_DURATION= 1.1
+    LANDING_DURATION = 15
 
     def __init__(self):
         super().__init__('offboard_control')    # node name
         self.get_logger().info('Offboard Control process initiated')
 
+        # parameters
+        self.declare_parameter('auto_land', False)
+        self.auto_land = self.get_parameter('auto_land').value
 
-        timer_period = 0.1
-        self.create_timer(timer_period, self.send_position_cmd)
+        self.flight_sequence = FlightSequence(
+            offboarding_duration = self.OFFBORDING_DURATION,
+            landing_duration = self.LANDING_DURATION,
+            auto_land = self.auto_land,
+        )
+
+        self.target_position = [0.0, 0.0, -1.30] # NED convention; up is NEGATIVE in z-direction
+
 
         # publishers
         self.offboard_mode_publisher = self.create_publisher(OffboardControlMode, "/fmu/in/offboard_control_mode", 10)
@@ -116,15 +65,16 @@ class OffboardControl(Node):
         # subscribers
         self.vehicle_ack_subscriber = self.create_subscription(VehicleCommandAck, "/fmu/out/vehicle_command_ack", self.on_vehicle_ack, PX4_SUB_QOS)
 
+        self.previous_tick_time = self.get_clock().now()
 
+        timer_period = 0.1
+        self.timer = self.create_timer(
+            timer_period,
+            self.send_position_cmd,
+        )
 
-        self.target_position = [0.0, 0.0, -5.0] # NED convention; up is NEGATIVE in z-direction
-        
-        self.state = FlightState.STARTING
-        self.ack_results = {}
+        self.pending_command: int | None = None
 
-        self.declare_parameter('auto_land', False)
-        self.auto_land = self.get_parameter('auto_land').value
 
 
 
@@ -133,15 +83,15 @@ class OffboardControl(Node):
 
 
     def publish_offboard_heartbeat(self) -> None:
-        """method for sending continous offboard message; signaling readiness for external takeover"""
+        """signal for offboard position takeover"""
 
-        timestamp_us = self.get_timestamp_us()
 
         msg = OffboardControlMode()
-        msg.timestamp = timestamp_us
+        
+        msg.timestamp = self.get_timestamp_us()
         msg.position = True             # we signal that the takeover will involve spatial repositioning
         
-        msg.velocity = False
+        msg.velocity = False            # these would default to False even if not explicitly stated
         msg.acceleration = False
         msg.attitude = False
         msg.body_rate = False
@@ -151,127 +101,131 @@ class OffboardControl(Node):
         self.offboard_mode_publisher.publish(msg)
 
 
-    def publish_position_setpoint(self, position: list[float]):
+    def publish_position_setpoint(self, position: list[float]) -> None:
 
         msg = TrajectorySetpoint()
 
         msg.timestamp = self.get_timestamp_us()
         msg.position = position
-        msg.yaw = float('nan') # temp
+        msg.yaw = float('nan') # temporary until yaw-commands are sent to controller
         
         self.trajectory_setpoint_publisher.publish(msg)
 
 
     def send_position_cmd(self):
-        
-        if self.state in (FlightState.LANDING, FlightState.FAILED):
+        """timer callback connnecting ROS output to flight logic"""
+
+        curr_time = self.get_clock().now()
+        elapsed_since_callback = (curr_time - self.previous_tick_time).nanoseconds / 1e9
+
+
+        self.previous_tick_time = curr_time
+
+        if self.flight_sequence.continue_stream_setpoint():
+            self.publish_offboard_heartbeat()
+            self.publish_position_setpoint(self.target_position)
+
+        action = self.flight_sequence.on_timer_advancement(
+            dt_seconds=elapsed_since_callback
+        )
+
+        if self.flight_sequence.current_state == FlightState.FAILED:
+            self.pending_command = None
+
+        if action is not None:
+            self.execute_flight_action(action)
+
+
+    def execute_flight_action(self, action: FlightAction) -> None:
+        """Convert logic-layer action into PX4 command."""
+
+        if action == FlightAction.REQUEST_OFFBOARD:
+            self.pending_command = CMD_SET_MODE
+
+            self.publish_vehicle_cmd(
+                CMD_SET_MODE,
+                param1=PX4_BASE_MODE_CUSTOM,
+                param2=PX4_MAIN_MODE_OFFBOARD,
+            )
+
+            self.get_logger().info("Request for OFFBOARD mode sent")
+
+        elif action == FlightAction.REQUEST_ARM:
+            self.pending_command = CMD_ARM_DISARM
+            self.publish_vehicle_cmd(CMD_ARM_DISARM, param1=ARM)
+
+            self.get_logger().info("Request to ARM sent")
+
+        elif action == FlightAction.REQUEST_LAND:
+            self.pending_command = VehicleCommand.VEHICLE_CMD_NAV_LAND
+            self.publish_vehicle_cmd(VehicleCommand.VEHICLE_CMD_NAV_LAND)
+
+            self.get_logger().info("Request to LAND sent")
+
+
+    def interpret_ack_result(self, result: int) -> AckOutcome:
+        """Convert PX4 acknowledgement result into logical output."""
+
+        if result == VehicleCommandAck.VEHICLE_CMD_RESULT_ACCEPTED:
+            return AckOutcome.ACCEPTED
+
+        if result == VehicleCommandAck.VEHICLE_CMD_RESULT_IN_PROGRESS:
+            return AckOutcome.IN_PROGRESS
+
+        if result == VehicleCommandAck.VEHICLE_CMD_RESULT_TEMPORARILY_REJECTED:
+            return AckOutcome.RETRYABLE_FAILURE
+
+        self.get_logger().error(f"PX4 command failed with acknowledgement result: {result}")
+
+        return AckOutcome.TERMINAL_FAILURE
+
+
+    def on_vehicle_ack(self, msg: VehicleCommandAck) -> None:
+        """Pass PX4 acknowledgacksements into the flight state machine."""
+
+        self.get_logger().info(f"ACK: command={msg.command}, result={msg.result}")
+
+        # if not msg.from_external:
+        #     self.get_logger().warning("Ignoring acknowledgement for a non-external command")
+        #     return
+
+        if msg.target_system != SOURCE_SYSTEM_ID or msg.target_component != SOURCE_COMPONENT_ID:
+            self.get_logger().warning("Ignoring acknowledgement addressed to another source")
             return
 
-        
-        self.publish_offboard_heartbeat()   # send heartbeat signal for external takeover
-        self.publish_position_setpoint(self.target_position)
-        
-
-        if self.state == FlightState.STARTING and self.offboarding_counter >= self.ACTIVATION_COUNT:
-            self.initiate_offboard_mode()
+        if self.pending_command is None or msg.command != self.pending_command:
+            self.get_logger().warning(f"Ignoring unexpected acknowledgement for command {msg.command}")
             return
 
+        outcome = self.interpret_ack_result(msg.result)
 
-        elif self.state == FlightState.AWAITING_OFFBOARD_ACK:
-    
+        previous_state = self.flight_sequence.current_state
+        action = None
 
-            ack_mode = self.ack_results.get(CMD_SET_MODE, None)
+        if msg.command == CMD_SET_MODE:
+            action = self.flight_sequence.on_offboard_ack(outcome=outcome)
 
-            if ack_mode is None:
-                return
+        elif msg.command == CMD_ARM_DISARM:
+            action = self.flight_sequence.on_arm_ack(outcome=outcome)
 
-            elif ack_mode == CMD_ACCEPTED:   # request to offboard has been accepted
-                self.get_logger().info("Request to OFFBOARD accepted")
-                self.arm()
-                return
+        elif msg.command == VehicleCommand.VEHICLE_CMD_NAV_LAND:
+            action = self.flight_sequence.on_land_ack(outcome=outcome)
 
-            elif ack_mode == CMD_DENIED: # request to offboard has been DENIED by plant
-                self.get_logger().error("Request to OFFBOARD denied")
-                self.state = FlightState.FAILED
-                return
+        new_state = self.flight_sequence.current_state
 
+        if outcome == AckOutcome.ACCEPTED or new_state == FlightState.FAILED:
+            self.pending_command = None
+
+        if new_state != previous_state:
+            log_message = f"Flight state changed: {previous_state.name} -> {new_state.name}"
+
+            if new_state == FlightState.FAILED:
+                self.get_logger().error(log_message)
             else:
-                self.get_logger().error("Request to OFFBOARD encountered error")
-                self.state = FlightState.FAILED
-                return
+                self.get_logger().info(log_message)
 
-
-
-        elif self.state == FlightState.AWAITING_ARM_ACK:
-
-
-            ack_arming = self.ack_results.get(CMD_ARM_DISARM, None)
-
-            if ack_arming is None:
-                return
-
-            elif ack_arming == CMD_ACCEPTED:
-                self.get_logger().info("Request to ARM accepted")
-                self.state = FlightState.OFFBOARD_ACTIVE
-                return
-
-            elif ack_arming == CMD_DENIED:
-                self.get_logger().error("Request to ARM denied")
-                self.state = FlightState.FAILED
-                return
-
-
-            else:
-                self.get_logger().error("Request to ARM encountered error")
-                self.state = FlightState.FAILED
-                return
-
-
-
-        elif self.state == FlightState.OFFBOARD_ACTIVE:
-
-            if not self.auto_land:
-                return  # continue to hover
-
-            if self.landing_counter >= self.LANDING_COUNT:
-                self.land()
-
-            else:
-                self.landing_counter += 1
-
-            return
-
-
-
-        
-    
-        if self.offboarding_counter < self.ACTIVATION_COUNT:
-            self.offboarding_counter = self.offboarding_counter + 1
-            return
-
-
-
-
-
-    def initiate_offboard_mode(self) -> None:
-
-        self.publish_vehicle_cmd(VehicleCommand.VEHICLE_CMD_DO_SET_MODE, param1 = PX4_BASE_MODE_CUSTOM, param2 = PX4_MAIN_MODE_OFFBOARD)
-        self.get_logger().info('Request for OFFBOARD mode initiated')
-        self.state = FlightState.AWAITING_OFFBOARD_ACK
-
-
-
-    def arm(self):
-        """send command to engage arming"""
-        self.publish_vehicle_cmd(VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM, param1 = ARM) 
-        self.get_logger().info('Request to ARM sent')
-        self.state = FlightState.AWAITING_ARM_ACK
-
-    def land(self):
-        """send command to initiate (auto/on-board) landing"""
-        self.state = FlightState.LANDING
-        self.publish_vehicle_cmd(VehicleCommand.VEHICLE_CMD_NAV_LAND)
-        self.get_logger().info("Command sent to Disengange OFFBOARD mode, engage auto LANDING mode")
+        if action is not None:
+            self.execute_flight_action(action)
 
 
     def publish_vehicle_cmd(self,
@@ -313,13 +267,6 @@ class OffboardControl(Node):
 
 
 
-    def on_vehicle_ack(self, msg):
-        """method for logging vehicle command acknowledgement"""
-        self.get_logger().info(f"ACK: command = {msg.command}, result={msg.result}")
-        self.ack_results[msg.command] = msg.result
-
-
-
 def main(args=None):
     rclpy.init(args=args)
     offboard_control = OffboardControl()
@@ -332,5 +279,5 @@ def main(args=None):
         rclpy.shutdown()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
