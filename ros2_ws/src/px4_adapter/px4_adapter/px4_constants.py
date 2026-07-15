@@ -34,3 +34,8 @@ PX4_SUB_QOS = QoSProfile(
     depth = 10
 
 )
+
+
+##########################################################################################
+# DRONECOMMAND RELATED CONSTANTS
+YAW_RATE_TIMEOUT_SEC = 0.3

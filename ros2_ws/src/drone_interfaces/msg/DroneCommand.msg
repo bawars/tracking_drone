@@ -21,5 +21,5 @@ uint8 YAW_MODE_RATE=2	# use yaw rate (rad/s)
 
 uint8 yaw_mode
 
-float64 yaw # rad [-pi, +pi], measured from x-axis, ccw. ENU, x-axis = 0 rad.
-float64 yaw_rate # rad/s , ENU, CCW-positive.
+float64 yaw_rad_enu # rad [-pi, +pi], measured from x-axis, ccw. ENU, x-axis = 0 rad.
+float64 yaw_rate_radps_enu # rad/s , ENU, CCW-positive.

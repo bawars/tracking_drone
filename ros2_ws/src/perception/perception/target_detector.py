@@ -27,57 +27,6 @@ class Detection(NamedTuple):
     confidence: float
 
 
-def detect(
-    img_rgb: np.ndarray,
-    lower_hsv: np.ndarray,
-    upper_hsv: np.ndarray,
-    ) -> Detection | None:
-    """standalone function for detecting target ROI and confidence"""
-
-
-    img_hsv = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2HSV)  # turn rbg into hsv
-
-    mask = cv2.inRange(img_hsv, lower_hsv, upper_hsv) # apply mask to objects in our defined hsv_span (hsv arrays)
-
-    contours, _ = cv2.findContours(image = mask, mode = cv2.RETR_EXTERNAL, method = cv2.CHAIN_APPROX_SIMPLE) # returns a list of all distinct contours (and 2nd output _ is image topology)
-
-    if not contours:
-        return None
-
-    max_contour = max(contours, key=cv2.contourArea)   # sort contours by cv2 method contourArea, grab maximal one
-    x,y,w,h = cv2.boundingRect(max_contour)     # highlight ROI; x,y offsets + width and height
-
-
-    contour_area = cv2.contourArea(max_contour)
-    box_area = w*h
-    confidence = float(contour_area / box_area)    # TEMPORARY confidence proxy; not final 
-
-    return Detection(x = x, y=y, width = w, height = h, confidence = confidence)
-
-
-
-def draw_detection(
-    img_rgb: np.ndarray,
-    detection: Detection,
-    ) -> np.ndarray:
-
-    annotated = img_rgb.copy()  # openCV drawings modify original img --> make copy
-
-    pt1 = (detection.x, detection.y)
-
-    pt2 = (
-        detection.x + detection.width,
-        detection.y + detection.height)
-
-
-    cv2.rectangle(annotated, pt1, pt2, (0, 255,0), 2)
-
-    return annotated
-
-
-
-
-
 class TargetDetector(Node):
 
     def __init__(self):
@@ -220,6 +169,58 @@ class TargetDetector(Node):
 
         self.target_measurement_publisher.publish(measurement)
         self.target_annotation_publisher.publish(annotated_msg)
+
+
+
+
+
+def detect(
+    img_rgb: np.ndarray,
+    lower_hsv: np.ndarray,
+    upper_hsv: np.ndarray,
+    ) -> Detection | None:
+    """standalone function for detecting target ROI and confidence"""
+
+
+    img_hsv = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2HSV)  # turn rbg into hsv
+
+    mask = cv2.inRange(img_hsv, lower_hsv, upper_hsv) # apply mask to objects in our defined hsv_span (hsv arrays)
+
+    contours, _ = cv2.findContours(image = mask, mode = cv2.RETR_EXTERNAL, method = cv2.CHAIN_APPROX_SIMPLE) # returns a list of all distinct contours (and 2nd output _ is image topology)
+
+    if not contours:
+        return None
+
+    max_contour = max(contours, key=cv2.contourArea)   # sort contours by cv2 method contourArea, grab maximal one
+    x,y,w,h = cv2.boundingRect(max_contour)     # highlight ROI; x,y offsets + width and height
+
+
+    contour_area = cv2.contourArea(max_contour)
+    box_area = w*h
+    confidence = float(contour_area / box_area)    # TEMPORARY confidence proxy; not final 
+
+    return Detection(x = x, y=y, width = w, height = h, confidence = confidence)
+
+
+
+def draw_detection(
+    img_rgb: np.ndarray,
+    detection: Detection,
+    ) -> np.ndarray:
+
+    annotated = img_rgb.copy()  # openCV drawings modify original img --> make copy
+
+    pt1 = (detection.x, detection.y)
+
+    pt2 = (
+        detection.x + detection.width,
+        detection.y + detection.height)
+
+
+    cv2.rectangle(annotated, pt1, pt2, (0, 255,0), 2)
+
+    return annotated
+
 
 
 

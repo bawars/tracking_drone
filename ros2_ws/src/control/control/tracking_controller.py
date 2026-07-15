@@ -6,20 +6,20 @@ from rclpy.node import Node
 from drone_interfaces.msg import TargetMeasurement, DroneCommand
 from sensor_msgs.msg import CameraInfo
 
+from control.control_constants import YAW_GAIN, FRAME
 
 
 
-
-def get_centre_error(target_center, frame_center) -> float:
-    return (target_center - frame_center)
+def get_centre_error(target_center_x_px, frame_center) -> float:
+    return (target_center_x_px - frame_center)
 
 
 def get_bearing(pixel_error, focal_length):
     # focal length is what converts an angle into pixels
     return math.atan(pixel_error / focal_length) # returns bearing angle
 
-def get_yaw_rate(k: float, bearing: float) -> float:
-    return -k*bearing
+def get_yaw_rate(yaw_gain: float, bearing: float) -> float:
+    return -yaw_gain*bearing
 
 
 class TrackingController(Node):
@@ -30,6 +30,15 @@ class TrackingController(Node):
     def __init__(self):
 
         super().__init__('tracking_controller') # node name
+
+
+
+        self.declare_parameter('yaw_gain', YAW_GAIN)
+        self.yaw_gain = self.get_parameter('yaw_gain').value
+
+        if self.yaw_gain <= 0:
+            raise ValueError(f"ERROR: Yaw gain: {self.yaw_gain} is non-positive")
+
 
         # subscribers
         self.target_measurement_subscriber = self.create_subscription(msg_type = TargetMeasurement,
@@ -52,36 +61,39 @@ class TrackingController(Node):
             qos_profile = 10,
         )
 
+        self.principal_point_x_px = None 
+        self.focal_length_px = None
 
-        self.frame_center_x = None 
-        self.focal_length = None
 
 
 
     def measurement_callback(self, measurement_msg: TargetMeasurement):
         
-        if self.frame_center_x is None:
-            return  # guard against camera info msg (center) not yet having arrived
+        if None in (self.principal_point_x_px, self.focal_length_px):
+            return  # guard against required cmaera info not having been initialized (yet)
 
-        # # self.on_camera_info()   # sets frame center and focal length from camera
 
-        target_center = measurement_msg.roi.x_offset + measurement_msg.roi.width/2 
-        px_error = get_centre_error(target_center, self.frame_center_x)
+        target_center_x_px = measurement_msg.roi.x_offset + measurement_msg.roi.width/2 
+        centering_error_px = get_centre_error(target_center_x_px, self.principal_point_x_px)
         # self.get_logger().info(f"center error is: {error}")
         
 
-        bearing_error = get_bearing(pixel_error=px_error, focal_length=self.focal_length)
+        bearing_error_rad = get_bearing(pixel_error=centering_error_px, focal_length=self.focal_length_px)
 
-        yaw_rate = get_yaw_rate(k=0.5, bearing = bearing_error)
+        yaw_rate_radps = get_yaw_rate(yaw_gain=self.yaw_gain, bearing = bearing_error_rad)
 
         msg = DroneCommand()
         msg.header.stamp = self.get_clock().now().to_msg()
-        msg.header.frameid = "map" #hardcoded
-        msg.use_position = True
-        msg.use_velocity = True
-        msg.use_acceleration = True
+        msg.header.frame_id = FRAME
+        
+        msg.use_position = False
+        msg.use_velocity = False
+        msg.use_acceleration = False
+        
         msg.yaw_mode = msg.YAW_MODE_RATE
-        msg.yaw_rate = yaw_rate
+        msg.yaw_rate_radps_enu = yaw_rate_radps
+
+        self.get_logger().info(f"YAW_RATE IS: {yaw_rate_radps}")
 
         self.drone_command_publisher.publish(msg)
 
@@ -89,8 +101,8 @@ class TrackingController(Node):
 
 
     def on_camera_info(self, cam_info_msg: CameraInfo):
-        self.frame_center_x = cam_info_msg.k[2]  # we "cache" the camera len's center x-value
-        self.focal_length = cam_info_msg.k[0]    # focal length
+        self.principal_point_x_px = cam_info_msg.k[2]  # we "cache" the camera len's center x-value
+        self.focal_length_px = cam_info_msg.k[0]    # focal length
     
 
 

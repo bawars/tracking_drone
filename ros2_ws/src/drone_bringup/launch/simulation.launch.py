@@ -95,6 +95,10 @@ def generate_launch_description():
 
 
     ##################################################
+    offboard_control_node = Node(
+        package = 'px4_adapter',
+        executable = 'offboard_control'
+    )
 
     target_detector_node = Node(
         package = 'perception',
@@ -112,6 +116,7 @@ def generate_launch_description():
     # launch_description.add_action(px4_process)
     launch_description.add_action(camera_bridge_launch)
     launch_description.add_action(micro_xrce_launch)
+    launch_description.add_action(offboard_control_node)
     launch_description.add_action(target_detector_node)
     launch_description.add_action(tracking_controller_node)
 

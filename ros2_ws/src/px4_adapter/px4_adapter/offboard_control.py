@@ -5,9 +5,11 @@ from rclpy.node import Node
 from px4_msgs.msg import (OffboardControlMode, 
                             TrajectorySetpoint, 
                             VehicleCommand, 
-                            VehicleCommandAck
+                            VehicleCommandAck,
+                            VehicleStatus,
                         )
 
+from drone_interfaces.msg import DroneCommand
 
 from px4_adapter.flight_sequence import (
     FlightAction,
@@ -28,6 +30,7 @@ from px4_adapter.px4_constants import (
                         PX4_SUB_QOS,
                         CMD_SET_MODE,
                         CMD_ARM_DISARM,
+                        YAW_RATE_TIMEOUT_SEC,
                         )
 
 
@@ -56,14 +59,22 @@ class OffboardControl(Node):
 
         self.target_position = [0.0, 0.0, -1.30] # NED convention; up is NEGATIVE in z-direction
 
+        self.yaw_rate_radps_ned = None
+        self.yaw_rate_arrival_time = None
+
+        self.has_received_vehicle_status = False
 
         # publishers
         self.offboard_mode_publisher = self.create_publisher(OffboardControlMode, "/fmu/in/offboard_control_mode", 10)
         self.trajectory_setpoint_publisher = self.create_publisher(TrajectorySetpoint, "/fmu/in/trajectory_setpoint", 10)
-        self.vehicle_command_pub_ = self.create_publisher(VehicleCommand, "/fmu/in/vehicle_command", 10)
+        self.vehicle_command_publisher = self.create_publisher(VehicleCommand, "/fmu/in/vehicle_command", 10)
 
         # subscribers
         self.vehicle_ack_subscriber = self.create_subscription(VehicleCommandAck, "/fmu/out/vehicle_command_ack", self.on_vehicle_ack, PX4_SUB_QOS)
+        self.vehicle_status_subscriber = self.create_subscription(VehicleStatus, '/fmu/out/vehicle_status_v1', self.on_vehicle_status, PX4_SUB_QOS)
+        self.yaw_command_subscriber = self.create_subscription(DroneCommand, '/drone_command', self.on_yaw_command, 10)
+
+
 
         self.previous_tick_time = self.get_clock().now()
 
@@ -77,10 +88,13 @@ class OffboardControl(Node):
 
 
 
-
-    def get_timestamp_us(self):
+    def get_px4_timestamp_us(self):
         return self.get_clock().now().nanoseconds // 1000
 
+
+    def on_vehicle_status(self, msg: VehicleStatus) -> None:
+        """callback to confirm px4 communication ahead of changing flightstate"""
+        self.has_received_vehicle_status = True
 
     def publish_offboard_heartbeat(self) -> None:
         """signal for offboard position takeover"""
@@ -88,7 +102,7 @@ class OffboardControl(Node):
 
         msg = OffboardControlMode()
         
-        msg.timestamp = self.get_timestamp_us()
+        msg.timestamp = self.get_px4_timestamp_us()
         msg.position = True             # we signal that the takeover will involve spatial repositioning
         
         msg.velocity = False            # these would default to False even if not explicitly stated
@@ -101,29 +115,47 @@ class OffboardControl(Node):
         self.offboard_mode_publisher.publish(msg)
 
 
-    def publish_position_setpoint(self, position: list[float]) -> None:
+    def publish_trajectory_setpoint(self, position: list[float], yaw_rate_cmd_ned: float | None) -> None:
 
         msg = TrajectorySetpoint()
 
-        msg.timestamp = self.get_timestamp_us()
+        msg.timestamp = self.get_px4_timestamp_us()
         msg.position = position
-        msg.yaw = float('nan') # temporary until yaw-commands are sent to controller
-        
+
+        if yaw_rate_cmd_ned is not None:
+            msg.yawspeed = yaw_rate_cmd_ned
+
+        else:
+            msg.yawspeed = float('nan')
+
+
+        msg.yaw = float('nan')
+
         self.trajectory_setpoint_publisher.publish(msg)
 
 
     def send_position_cmd(self):
         """timer callback connnecting ROS output to flight logic"""
 
-        curr_time = self.get_clock().now()
-        elapsed_since_callback = (curr_time - self.previous_tick_time).nanoseconds / 1e9
+        current_time = self.get_clock().now()
+        elapsed_since_callback = (current_time - self.previous_tick_time).nanoseconds / 1e9
+
+        self.previous_tick_time = current_time
 
 
-        self.previous_tick_time = curr_time
+        if not self.has_received_vehicle_status:
+            return
+
+        if self.yaw_rate_arrival_time is not None:
+            elapsed_yaw_rate_cmd_sec = (current_time - self.yaw_rate_arrival_time).nanoseconds / 1e9
+            if elapsed_yaw_rate_cmd_sec > YAW_RATE_TIMEOUT_SEC:
+                self._clear_cached_yaw_rate()
+
 
         if self.flight_sequence.continue_stream_setpoint():
             self.publish_offboard_heartbeat()
-            self.publish_position_setpoint(self.target_position)
+            self.publish_trajectory_setpoint(position = self.target_position,
+                                            yaw_rate_cmd_ned = self.yaw_rate_radps_ned)
 
         action = self.flight_sequence.on_timer_advancement(
             dt_seconds=elapsed_since_callback
@@ -185,10 +217,6 @@ class OffboardControl(Node):
 
         self.get_logger().info(f"ACK: command={msg.command}, result={msg.result}")
 
-        # if not msg.from_external:
-        #     self.get_logger().warning("Ignoring acknowledgement for a non-external command")
-        #     return
-
         if msg.target_system != SOURCE_SYSTEM_ID or msg.target_component != SOURCE_COMPONENT_ID:
             self.get_logger().warning("Ignoring acknowledgement addressed to another source")
             return
@@ -241,7 +269,7 @@ class OffboardControl(Node):
                             ):
 
 
-        timestamp_us = self.get_timestamp_us()
+        timestamp_us = self.get_px4_timestamp_us()
 
         msg = VehicleCommand()
 
@@ -263,7 +291,46 @@ class OffboardControl(Node):
 
         msg.from_external = True    # command comes from offboard/external source
 
-        self.vehicle_command_pub_.publish(msg)
+        self.vehicle_command_publisher.publish(msg)
+
+
+    ################################## DRONE COMMAND SUB METHOD ###################################
+
+    def on_yaw_command(self, msg: DroneCommand) -> None:
+        """callback method for drone command subscriber"""
+        
+        if msg.yaw_mode == msg.YAW_MODE_IGNORE:
+            self._clear_cached_yaw_rate()
+
+
+
+        elif msg.yaw_mode == msg.YAW_MODE_RATE:
+            self.yaw_rate_arrival_time = self.get_clock().now()
+            self.yaw_rate_radps_ned = _convert_yaw_rate_enu_to_ned(msg.yaw_rate_radps_enu)
+
+
+        else:
+            self.get_logger().warning(f"Could not recognize valid yaw command mode: {msg.yaw_mode}")
+            self._clear_cached_yaw_rate()
+
+
+    def _clear_cached_yaw_rate(self) -> None:
+        self.yaw_rate_radps_ned = None
+        self.yaw_rate_arrival_time = None
+
+
+    ################################## DRONE COMMAND SUB METHOD ###################################
+
+def _convert_yaw_rate_enu_to_ned(rate: float) -> float:
+    """ input: yaw_rate in ENU, rad/s
+    output: yaw_rate in NED, rad/s"""
+    return -rate
+
+
+
+
+
+
 
 
 
