@@ -24,7 +24,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            "offboard_control = px4_adapter.offboard_control:main"
+            "offboard_control = px4_adapter.offboard_control:main",
+            "drone_state = px4_adapter.drone_state_publisher:main"
             ],
     },
 )

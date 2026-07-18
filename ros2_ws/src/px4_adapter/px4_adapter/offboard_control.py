@@ -86,6 +86,7 @@ class OffboardControl(Node):
 
         self.pending_command: int | None = None
 
+        self.preflight_checks_pass: bool = False
 
 
     def get_px4_timestamp_us(self):
@@ -95,6 +96,7 @@ class OffboardControl(Node):
     def on_vehicle_status(self, msg: VehicleStatus) -> None:
         """callback to confirm px4 communication ahead of changing flightstate"""
         self.has_received_vehicle_status = True
+        self.preflight_checks_pass = msg.pre_flight_checks_pass
 
     def publish_offboard_heartbeat(self) -> None:
         """signal for offboard position takeover"""
@@ -142,9 +144,14 @@ class OffboardControl(Node):
 
         self.previous_tick_time = current_time
 
+        if self.flight_sequence.current_state == FlightState.STARTING:
 
-        if not self.has_received_vehicle_status:
-            return
+            if not (
+                self.has_received_vehicle_status
+                and self.preflight_checks_pass
+            ):
+                return
+
 
         if self.yaw_rate_arrival_time is not None:
             elapsed_yaw_rate_cmd_sec = (current_time - self.yaw_rate_arrival_time).nanoseconds / 1e9

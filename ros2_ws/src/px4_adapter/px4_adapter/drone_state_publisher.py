@@ -8,6 +8,8 @@ from scipy.spatial.transform import Rotation
 from px4_msgs.msg import VehicleLocalPosition, VehicleAttitude
 from px4_adapter.px4_constants import PX4_SUB_QOS, MAX_SAMPLE_DIFF_US, FRAME_ID
 from drone_interfaces.msg import DroneState
+from builtin_interfaces.msg import Time
+
 
  
 
@@ -71,6 +73,8 @@ class DroneStatePublisher(Node):
 
         drone_state_msg = DroneState()
         drone_state_msg.header.frame_id = FRAME_ID  # FRAME_ID is our local ENU world frame, from PX4 local estimator origin
+        drone_state_msg.header.stamp = _convert_timestamp_us_to_ros_time(msg.timestamp_sample)
+
 
         (drone_state_msg.pose.position.x, 
         drone_state_msg.pose.position.y,
@@ -84,6 +88,9 @@ class DroneStatePublisher(Node):
         (drone_state_msg.velocity.x,
         drone_state_msg.velocity.y,
         drone_state_msg.velocity.z) = drone_velocity_enu
+
+
+        self.drone_state_publisher.publish(drone_state_msg)
 
 
 
@@ -101,6 +108,14 @@ class DroneStatePublisher(Node):
     
 
 
+def _convert_timestamp_us_to_ros_time(px4_timestamp_us: int) -> Time:
+    seconds, remaining_us = divmod(px4_timestamp_us, 1_000_000)
+
+    ros_time = Time()
+    ros_time.sec = seconds
+    ros_time.nanosec = remaining_us * 1_000
+
+    return ros_time    
 
 
 

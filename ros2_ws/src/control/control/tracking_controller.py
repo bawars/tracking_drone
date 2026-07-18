@@ -93,7 +93,7 @@ class TrackingController(Node):
         msg.yaw_mode = msg.YAW_MODE_RATE
         msg.yaw_rate_radps_enu = yaw_rate_radps
 
-        self.get_logger().info(f"YAW_RATE IS: {yaw_rate_radps}")
+        self.get_logger().debug(f"YAW_RATE IS: {yaw_rate_radps}")
 
         self.drone_command_publisher.publish(msg)
 

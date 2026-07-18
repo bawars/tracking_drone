@@ -130,7 +130,8 @@ class FlightSequence:
             return None
 
         if outcome == AckOutcome.RETRYABLE_FAILURE:
-            return self._retry_pending_action()
+            self.ack_elapsed = 0.0
+            return None
 
         self.current_state = FlightState.FAILED
         return None
@@ -155,8 +156,8 @@ class FlightSequence:
             return None
 
         if outcome == AckOutcome.RETRYABLE_FAILURE:
-            return self._retry_pending_action()
-
+            self.ack_elapsed = 0.0
+            return None
         self.current_state = FlightState.FAILED
         return None
 
@@ -179,7 +180,8 @@ class FlightSequence:
             return None
 
         if outcome == AckOutcome.RETRYABLE_FAILURE:
-            return self._retry_pending_action()
+            self.ack_elapsed = 0.0
+            return None
 
         self.current_state = FlightState.FAILED
         return None

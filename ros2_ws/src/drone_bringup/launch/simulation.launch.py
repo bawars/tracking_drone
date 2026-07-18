@@ -97,19 +97,28 @@ def generate_launch_description():
     ##################################################
     offboard_control_node = Node(
         package = 'px4_adapter',
-        executable = 'offboard_control'
+        executable = 'offboard_control',
+        parameters = [{'use_sim_time': True}],
     )
 
     target_detector_node = Node(
         package = 'perception',
         executable = 'target_detector',
+        parameters = [{'use_sim_time': True}],
     )
 
 
 
     tracking_controller_node = Node(
         package = 'control',
-        executable = 'tracking_controller'
+        executable = 'tracking_controller',
+        parameters = [{'use_sim_time': True}],
+    )
+
+    drone_state_node = Node(
+        package = 'px4_adapter',
+        executable = 'drone_state',
+        parameters = [{'use_sim_time': True}],
     )
 
     launch_description.add_action(gz_server_process)

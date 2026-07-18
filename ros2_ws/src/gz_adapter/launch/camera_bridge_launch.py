@@ -25,8 +25,20 @@ def generate_launch_description():
         remappings= [(gz_path_camera_info, '/front_camera/camera_info')]
     )
 
+    
+    clock_bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        name='clock_bridge',
+        arguments=[
+            '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock'
+        ],
+        output='screen',
+    )
+
     launch_description.add_action(image_bridge_remap)
     launch_description.add_action(camera_info_bridge_remap)
+    launch_description.add_action(clock_bridge)
 
 
     return launch_description
