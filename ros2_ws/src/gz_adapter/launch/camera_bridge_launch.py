@@ -36,9 +36,11 @@ def generate_launch_description():
         output='screen',
     )
 
+
     launch_description.add_action(image_bridge_remap)
     launch_description.add_action(camera_info_bridge_remap)
     launch_description.add_action(clock_bridge)
+
 
 
     return launch_description
