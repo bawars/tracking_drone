@@ -45,4 +45,5 @@ YAW_RATE_TIMEOUT_SEC = 0.3
 #### DRONE_STATE_PUBLISHER_CONSTANTS
 
 MAX_SAMPLE_DIFF_US = 50_000 # 50 thousand microseconds --> 50 millisecs
-FRAME_ID = "map"
+FRAME_ID_MAP = "map"
+FRAME_ID_BASE_LINK = "base_link"

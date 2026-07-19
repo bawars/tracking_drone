@@ -1,4 +1,5 @@
 import os
+import math
 
 from launch import LaunchDescription
 from launch.actions import IncludeLaunchDescription, ExecuteProcess
@@ -7,7 +8,7 @@ from ament_index_python.packages import get_package_share_directory
 
 from launch_ros.actions import Node
 
-
+neg_pi_div_two = - (math.pi/2)
 
 def generate_launch_description():
 
@@ -94,6 +95,8 @@ def generate_launch_description():
     )
 
 
+
+
     ##################################################
     offboard_control_node = Node(
         package = 'px4_adapter',
@@ -121,6 +124,37 @@ def generate_launch_description():
         parameters = [{'use_sim_time': True}],
     )
 
+
+    ##################################################
+    ### TRANSFORM(s)
+
+    base_link_to_camera_link_tf_node= Node(
+        package = 'tf2_ros',
+        name = 'base_link_to_camera_link_static_tf',
+        executable = 'static_transform_publisher',
+        arguments = [
+            '--x', '0.120', '--y', '0.030', '--z', '0.002',
+            '--yaw', '0', '--pitch', '0', '--roll', '0',
+            '--frame-id', 'base_link', '--child-frame-id', 'camera_link'
+        ]
+    )
+
+    camera_link_to_camera_optical_frame_tf_node = Node(
+        package = 'tf2_ros',
+        name = 'camera_link_to_camera_optical_frame_static_tf',
+        executable = 'static_transform_publisher',
+        arguments = [
+            '--x', '0.01233', '--y', '-0.03000', '--z', '0.01878',
+            '--yaw', str(neg_pi_div_two), '--pitch', '0', '--roll', str(neg_pi_div_two),
+            '--frame-id', 'camera_link', '--child-frame-id', 'camera_optical_frame'
+        ]
+    )
+    
+
+
+
+    ##################################################
+
     launch_description.add_action(gz_server_process)
     # launch_description.add_action(px4_process)
     launch_description.add_action(camera_bridge_launch)
@@ -128,6 +162,10 @@ def generate_launch_description():
     launch_description.add_action(offboard_control_node)
     launch_description.add_action(target_detector_node)
     launch_description.add_action(tracking_controller_node)
+    launch_description.add_action(drone_state_node)
+    launch_description.add_action(base_link_to_camera_link_tf_node)
+    launch_description.add_action(camera_link_to_camera_optical_frame_tf_node)
+
 
 
     return launch_description

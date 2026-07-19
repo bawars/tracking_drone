@@ -13,7 +13,7 @@
   <exec_depend>gz_adapter</exec_depend>
   <exec_depend>perception</exec_depend>
   <exec_depend>control</exec_depend>
-
+  <exec_depend>tf2_ros</exec_depend>
 
 
   <exec_depend>launch</exec_depend>

@@ -6,9 +6,13 @@ from collections.abc import Sequence
 from scipy.spatial.transform import Rotation
 
 from px4_msgs.msg import VehicleLocalPosition, VehicleAttitude
-from px4_adapter.px4_constants import PX4_SUB_QOS, MAX_SAMPLE_DIFF_US, FRAME_ID
+from px4_adapter.px4_constants import PX4_SUB_QOS, MAX_SAMPLE_DIFF_US, FRAME_ID_MAP, FRAME_ID_BASE_LINK
 from drone_interfaces.msg import DroneState
 from builtin_interfaces.msg import Time
+from geometry_msgs.msg import TransformStamped
+from tf2_ros.transform_broadcaster import TransformBroadcaster
+
+
 
 
  
@@ -47,6 +51,8 @@ class DroneStatePublisher(Node):
                                                             )
 
 
+        self.tf_broadcaster = TransformBroadcaster(self)
+
     def on_vehicle_position(self, msg: VehicleLocalPosition):
         """callback function for VehicleLocalPosition subscription
         NOTE: PX4 returns position in *NED* FORMAT! We convert it into enu for our dronestate"""
@@ -69,11 +75,11 @@ class DroneStatePublisher(Node):
 
         drone_position_enu = _convert_ned_to_enu_vector3(msg.x, msg.y, msg.z)
         drone_velocity_enu = _convert_ned_to_enu_vector3(msg.vx, msg.vy, msg.vz)
-    
+        timestamp = _convert_timestamp_us_to_ros_time(msg.timestamp_sample)
 
         drone_state_msg = DroneState()
-        drone_state_msg.header.frame_id = FRAME_ID  # FRAME_ID is our local ENU world frame, from PX4 local estimator origin
-        drone_state_msg.header.stamp = _convert_timestamp_us_to_ros_time(msg.timestamp_sample)
+        drone_state_msg.header.frame_id = FRAME_ID_MAP  # FRAME_ID is our local ENU world frame, from PX4 local estimator origin
+        drone_state_msg.header.stamp = timestamp
 
 
         (drone_state_msg.pose.position.x, 
@@ -91,6 +97,33 @@ class DroneStatePublisher(Node):
 
 
         self.drone_state_publisher.publish(drone_state_msg)
+
+
+        # tf2 transform publishing/broadcasting
+        tfs = TransformStamped()
+        tfs.header.stamp = timestamp
+        tfs.header.frame_id = FRAME_ID_MAP  # parent
+        tfs.child_frame_id = FRAME_ID_BASE_LINK    # NOTE: hard coded
+
+        (
+        tfs.transform.translation.x, 
+        tfs.transform.translation.y, 
+        tfs.transform.translation.z
+        ) = drone_position_enu
+
+        (
+            tfs.transform.rotation.x,
+            tfs.transform.rotation.y,
+            tfs.transform.rotation.z,
+            tfs.transform.rotation.w,
+        ) = self.latest_quat_flu_to_enu
+
+        self.tf_broadcaster.sendTransform(tfs)
+
+
+
+
+
 
 
 
