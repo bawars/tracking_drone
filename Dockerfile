@@ -46,10 +46,17 @@ ENV HOME=/home/bawars
 RUN git clone -b v1.17.0 https://github.com/PX4/PX4-Autopilot.git --recursive /home/bawars/PX4-Autopilot \
         && DEBIAN_FRONTEND=noninteractive bash /home/bawars/PX4-Autopilot/Tools/setup/ubuntu.sh --no-nuttx
         
+        
+COPY docker/patches/px4-oakd-optical-frame.patch /tmp/px4-oakd-optical-frame.patch
 
-RUN echo "source /opt/ros/humble/setup.bash" >> ~/.bashrc
-RUN echo "source /opt/ros2_deps/install/setup.bash" >> ~/.bashrc
-RUN echo "[ -f /ros2_ws/install/setup.bash ] && source /ros2_ws/install/setup.bash" >> ~/.bashrc
+RUN git -C /home/bawars/PX4-Autopilot apply \
+    /tmp/px4-oakd-optical-frame.patch
+        
+
+RUN echo "source /opt/ros/humble/setup.bash" >> ~/.bashrc \
+    && echo "[ -f /opt/ros2_deps/install/setup.bash ] && source /opt/ros2_deps/install/setup.bash" >> ~/.bashrc \
+    && echo "[ -f /ros2_ws/install/setup.bash ] && source /ros2_ws/install/setup.bash" >> ~/.bashrc \
+    && echo "alias cb='cd /ros2_ws && colcon build && source /ros2_ws/install/setup.bash'" >> ~/.bashrc
 
 RUN git clone -b release/1.17 https://github.com/PX4/px4_msgs.git --recursive /opt/ros2_deps/src/px4_msgs 
 
