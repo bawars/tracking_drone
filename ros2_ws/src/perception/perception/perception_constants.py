@@ -19,3 +19,10 @@ V_DEFAULT = (50, 255)
 # valid valueus as per CVOpen
 H_LIMITS = (0, 179) # hue
 SV_LIMITS = (0, 255) # saturation, v
+
+
+##############################################################3
+### TARGET_ESTIMATOR_CONSTANTS
+
+# CAMERA_OPTICAL_FRAME = "camera_optical_frame"
+FRAME_ID_MAP = "map"

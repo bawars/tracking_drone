@@ -1,5 +1,180 @@
+import rclpy
+from rclpy.node import Node
 
 import numpy as np
+from scipy.spatial.transform import Rotation
+
+from sensor_msgs.msg import CameraInfo
+from drone_interfaces.msg import TargetMeasurement, TargetEstimate
+
+from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
+
+from tf2_ros.buffer import Buffer
+from tf2_ros.transform_listener import TransformListener
+from tf2_ros import TransformException
+
+from perception.perception_constants import FRAME_ID_MAP
+
+class TargetEstimator(Node):
+
+    def __init__(self):
+        
+        super().__init__('target_estimator')
+
+        self.declare_parameter('target_height_m', 1.0)
+        self.target_height_m = self.get_parameter('target_height_m').value
+
+        #subscribers
+        self.camera_info_subscriber = self.create_subscription(msg_type = CameraInfo,
+                                                                topic = '/front_camera/camera_info',
+                                                                callback = self.on_camera_info,
+                                                                qos_profile = qos_profile_sensor_data,
+                                                                )
+
+
+
+        self.target_measurement_subscriber = self.create_subscription(msg_type = TargetMeasurement,
+                                                                        topic = '/target_measurement',
+                                                                        callback = self.on_target_measurement,
+                                                                        qos_profile = 10,
+                                                                        )
+
+        self.target_estimate_publisher = self.create_publisher(msg_type = TargetEstimate,
+                                                                topic = '/target_estimate',
+                                                                qos_profile = 10,
+                                                                )
+
+
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+
+        self.fx: float | None = None
+        self.fy: float | None = None
+        self.cx: float | None = None
+        self.cy: float | None = None
+
+
+    
+
+    def on_camera_info(self, cam_info_msg: CameraInfo):
+
+        self.fx = cam_info_msg.k[0]
+        self.fy = cam_info_msg.k[4]
+        self.cx = cam_info_msg.k[2]
+        self.cy = cam_info_msg.k[5]
+
+
+    def on_target_measurement(self, measurement_msg: TargetMeasurement):
+        
+        img_time = Time.from_msg(measurement_msg.header.stamp)
+
+        if None in (self.fx, self.fy, self.cx, self.cy):
+            return
+
+
+        #calculate ROI centre pixels (u,v)
+        width = measurement_msg.roi.width
+        height = measurement_msg.roi.height
+        x_offset = measurement_msg.roi.x_offset
+        y_offset = measurement_msg.roi.y_offset
+
+        u, v = get_roi_centre_px(width = width, height = height, x_offset = x_offset, y_offset = y_offset)
+
+
+        # get pixel unit ray direction (frame is camera_optical_frame)
+        unit_ray_direction = pixel_to_unit_ray_optical(
+            u_px = u,
+            v_px = v,
+            fx_px = self.fx,
+            fy_px = self.fy,
+            cx_px = self.cx,
+            cy_px = self.cy,
+        )
+
+        try:
+            map_from_camera_tf = self.tf_buffer.lookup_transform(
+            target_frame = FRAME_ID_MAP,
+            source_frame = measurement_msg.header.frame_id,
+            time = img_time,
+            )
+
+        except TransformException as exc:
+            self.get_logger().warning(
+                f"TF lookup failed: {exc}",
+                throttle_duration_sec = 2.0,
+                )
+            return
+
+
+        camera_origin_enu = np.array([
+            map_from_camera_tf.transform.translation.x,
+            map_from_camera_tf.transform.translation.y,
+            map_from_camera_tf.transform.translation.z,
+        ])
+
+
+        q = map_from_camera_tf.transform.rotation
+
+        camera_to_map_rotation = Rotation.from_quat([
+            q.x,
+            q.y,
+            q.z,
+            q.w,
+        ])
+
+        ray_direction_enu = camera_to_map_rotation.apply(unit_ray_direction)
+
+
+
+
+
+
+        target_position_enu = intersect_ray_with_horizontal_plane(
+            origin_enu = camera_origin_enu,
+            direction_enu = ray_direction_enu,
+            plane_z_enu = self.target_height_m,
+            )
+
+        if target_position_enu is None:
+            return
+
+        est_msg = TargetEstimate()
+        
+        est_msg.header.frame_id = FRAME_ID_MAP
+        est_msg.header.stamp = measurement_msg.header.stamp
+        (
+        est_msg.estimated_pose.pose.position.x, 
+        est_msg.estimated_pose.pose.position.y, 
+        est_msg.estimated_pose.pose.position.z,
+        ) = target_position_enu[0:3]
+
+        # placeholder identity quaternion
+        est_msg.estimated_pose.pose.orientation.w = 1.0
+
+
+        self.get_logger().info(
+            f"msmt timestamp: {measurement_msg.header.stamp}, "
+            f"(u, v): {(u, v)}, "
+            f"ray_dir_enu: {ray_direction_enu}, "
+            f"target_pos_enu: {target_position_enu},"
+            f"camera_origin_enu: {camera_origin_enu} ",
+            throttle_duration_sec=2.0)
+
+        self.target_estimate_publisher.publish(est_msg)
+        
+
+
+
+def get_roi_centre_px(width: float, height: float, x_offset: float, y_offset: float) -> tuple[float, float]:
+    """Note that x--> right is positive, y down is positionve. --->
+                                                               |
+    return is (u,v) : horizontal, vertical                       """
+    # u, v = (x_offset + width/2, y_offset + height/2)
+
+    return (x_offset + width/2, y_offset + height/2)
+
+
 
 
 def pixel_to_unit_ray_optical(
@@ -11,7 +186,7 @@ def pixel_to_unit_ray_optical(
     cx_px: float,
     cy_px: float,
 ) -> np.ndarray:
-    
+    """NOTE: frame is camera_optical_frame"""
     ray = np.array(
         [
         (u_px - cx_px) / fx_px, # divide offset by focal length to get a relationship b/w pixel offset distance and forward distance
@@ -57,3 +232,23 @@ def intersect_ray_with_horizontal_plane(
 
 
     return origin_enu + distance_along_ray * direction_enu
+
+
+
+
+def main(args=None):
+
+    rclpy.init(args=args)
+    target_estimator = TargetEstimator()
+
+    try:
+        rclpy.spin(target_estimator)
+
+    finally:
+        target_estimator.destroy_node()
+        rclpy.shutdown()
+
+
+
+if __name__ == '__main__':
+    main()
