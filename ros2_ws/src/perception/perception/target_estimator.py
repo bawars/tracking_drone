@@ -14,6 +14,8 @@ from tf2_ros.buffer import Buffer
 from tf2_ros.transform_listener import TransformListener
 from tf2_ros import TransformException
 
+from geometry_msgs.msg import TransformStamped
+
 from perception.perception_constants import FRAME_ID_MAP, FRAME_ID_GROUND
 
 class TargetEstimator(Node):
@@ -55,8 +57,32 @@ class TargetEstimator(Node):
         self.cy: float | None = None
 
 
+    def _safe_tf_lookup(self,
+                        *, 
+                        target_frame: str, 
+                        source_frame: str, 
+                        time: Time,
+                        ) -> TransformStamped | None:
 
+
+        """helper method for performing transformobject lookups and guarding against None-type"""
+
+        try:
+            tf_object = self.tf_buffer.lookup_transform(
+                target_frame = target_frame,
+                source_frame = source_frame,
+                time = time,
+                )
+
+            
+
+        except TransformException as exc:
+            self.get_logger().warning(f"TF lookup {target_frame} <-- {source_frame} failed, exception {exc}",
+                                    throttle_duration_sec = 2.0)
     
+            return None
+
+        return tf_object
 
     def on_camera_info(self, cam_info_msg: CameraInfo):
 
@@ -93,38 +119,26 @@ class TargetEstimator(Node):
             cy_px = self.cy,
         )
 
+        
+        map_from_ground_tf = self._safe_tf_lookup(
+                                            target_frame = FRAME_ID_MAP,
+                                            source_frame = FRAME_ID_GROUND,
+                                            time = Time(),
+                                            )
+        if map_from_ground_tf is None:
+            return
+        
+        ground_z_in_map = map_from_ground_tf.transform.translation.z
+        plane_z = ground_z_in_map + self.target_height_m
 
-##########################################################
-        try:
-            map_from_ground_tf = self.tf_buffer.lookup_transform(
-                target_frame = FRAME_ID_MAP,
-                source_frame = FRAME_ID_GROUND,
-                time = Time(),  # static trasnform not time sensitive hence why we dont use img_time
-            )
-            ground_z_in_map = map_from_ground_tf.transform.translation.z
-            plane_z = ground_z_in_map + self.target_height_m
+        
+        map_from_camera_tf = self._safe_tf_lookup(
+                                            target_frame = FRAME_ID_MAP,
+                                            source_frame = measurement_msg.header.frame_id,
+                                            time = img_time,
+                                            )
 
-
-        except TransformException as exc:
-            self.get_logger().warning(
-                f"Static TF lookup failed: {exc}",
-                throttle_duration_sec = 2.0,
-                )
-            return            
-
-
-        try:
-            map_from_camera_tf = self.tf_buffer.lookup_transform(
-            target_frame = FRAME_ID_MAP,
-            source_frame = measurement_msg.header.frame_id,
-            time = img_time,
-            )
-
-        except TransformException as exc:
-            self.get_logger().warning(
-                f"Dynamic TF lookup failed: {exc}",
-                throttle_duration_sec = 2.0,
-                )
+        if map_from_camera_tf is None:
             return
 
 
@@ -147,9 +161,6 @@ class TargetEstimator(Node):
         ray_direction_enu = camera_to_map_rotation.apply(unit_ray_direction)
 
 
-
-
-##########################################################
 
         target_position_enu = intersect_ray_with_horizontal_plane(
             origin_enu = camera_origin_enu,
@@ -187,7 +198,13 @@ class TargetEstimator(Node):
 
 
 
-def get_roi_centre_px(width: float, height: float, x_offset: float, y_offset: float) -> tuple[float, float]:
+def get_roi_centre_px(
+    *,
+    width: float, 
+    height: float, 
+    x_offset: float, 
+    y_offset: float,
+    ) -> tuple[float, float]:
     """Note that x--> right is positive, y down is positionve. --->
                                                                |
     return is (u,v) : horizontal, vertical                       """
