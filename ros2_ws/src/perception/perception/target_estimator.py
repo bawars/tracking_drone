@@ -14,7 +14,7 @@ from tf2_ros.buffer import Buffer
 from tf2_ros.transform_listener import TransformListener
 from tf2_ros import TransformException
 
-from perception.perception_constants import FRAME_ID_MAP
+from perception.perception_constants import FRAME_ID_MAP, FRAME_ID_GROUND
 
 class TargetEstimator(Node):
 
@@ -55,6 +55,7 @@ class TargetEstimator(Node):
         self.cy: float | None = None
 
 
+
     
 
     def on_camera_info(self, cam_info_msg: CameraInfo):
@@ -92,6 +93,26 @@ class TargetEstimator(Node):
             cy_px = self.cy,
         )
 
+
+##########################################################
+        try:
+            map_from_ground_tf = self.tf_buffer.lookup_transform(
+                target_frame = FRAME_ID_MAP,
+                source_frame = FRAME_ID_GROUND,
+                time = Time(),  # static trasnform not time sensitive hence why we dont use img_time
+            )
+            ground_z_in_map = map_from_ground_tf.transform.translation.z
+            plane_z = ground_z_in_map + self.target_height_m
+
+
+        except TransformException as exc:
+            self.get_logger().warning(
+                f"Static TF lookup failed: {exc}",
+                throttle_duration_sec = 2.0,
+                )
+            return            
+
+
         try:
             map_from_camera_tf = self.tf_buffer.lookup_transform(
             target_frame = FRAME_ID_MAP,
@@ -101,7 +122,7 @@ class TargetEstimator(Node):
 
         except TransformException as exc:
             self.get_logger().warning(
-                f"TF lookup failed: {exc}",
+                f"Dynamic TF lookup failed: {exc}",
                 throttle_duration_sec = 2.0,
                 )
             return
@@ -128,12 +149,12 @@ class TargetEstimator(Node):
 
 
 
-
+##########################################################
 
         target_position_enu = intersect_ray_with_horizontal_plane(
             origin_enu = camera_origin_enu,
             direction_enu = ray_direction_enu,
-            plane_z_enu = self.target_height_m,
+            plane_z_enu = plane_z,
             )
 
         if target_position_enu is None:

@@ -24,7 +24,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'target_detector = perception.target_detector:main'
+            'target_detector = perception.target_detector:main',
+            'target_estimator = perception.target_estimator:main'
         ],
     },
 )

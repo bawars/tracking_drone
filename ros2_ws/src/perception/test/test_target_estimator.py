@@ -2,7 +2,7 @@ import numpy as np
 from numpy.testing import assert_allclose
 
 
-from perception.target_estimator import pixel_to_unit_ray_optical, intersect_ray_with_horizontal_plane
+from perception.target_estimator import pixel_to_unit_ray_optical, intersect_ray_with_horizontal_plane, get_roi_centre_px
 
 
 def test_principal_point_maps_to_forward_optical_ray():
@@ -89,3 +89,13 @@ def test_downward_ray_intersects_target_height_plane():
         expected_intersection,
         atol=1e-12,
     )
+
+
+
+def test_get_roi_centre_px():
+    x_off, y_off = 100.0, 50.0
+    width, height = 40.0, 20.0
+
+    centre = get_roi_centre_px(width = width, height = height, x_offset = x_off, y_offset = y_off)
+
+    assert centre == (120, 60)
