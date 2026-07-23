@@ -6,7 +6,7 @@ from rclpy.node import Node
 from drone_interfaces.msg import TargetMeasurement, DroneCommand
 from sensor_msgs.msg import CameraInfo
 
-from control.control_constants import YAW_GAIN, FRAME
+from control.control_constants import YAW_GAIN, FRAME_ID_MAP
 
 
 
@@ -84,7 +84,7 @@ class TrackingController(Node):
 
         msg = DroneCommand()
         msg.header.stamp = self.get_clock().now().to_msg()
-        msg.header.frame_id = FRAME
+        msg.header.frame_id = FRAME_ID_MAP
         
         msg.use_position = False
         msg.use_velocity = False
@@ -120,7 +120,7 @@ def main(args=None):
         rclpy.spin(tracking_controller)
 
     finally:
-        tracking_controller .destroy_node()
+        tracking_controller.destroy_node()
         rclpy.shutdown()
 
 
