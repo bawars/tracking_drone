@@ -176,13 +176,13 @@ class TargetEstimator(Node):
         est_msg.header.frame_id = FRAME_ID_MAP
         est_msg.header.stamp = measurement_msg.header.stamp
         (
-        est_msg.estimated_pose.pose.position.x, 
-        est_msg.estimated_pose.pose.position.y, 
-        est_msg.estimated_pose.pose.position.z,
+        est_msg.pose_estimate.pose.position.x, 
+        est_msg.pose_estimate.pose.position.y, 
+        est_msg.pose_estimate.pose.position.z,
         ) = target_position_enu[0:3]
 
         # placeholder identity quaternion
-        est_msg.estimated_pose.pose.orientation.w = 1.0
+        est_msg.pose_estimate.pose.orientation.w = 1.0
 
 
         self.get_logger().info(
