@@ -185,7 +185,7 @@ class TargetEstimator(Node):
         est_msg.pose_estimate.pose.orientation.w = 1.0
 
 
-        self.get_logger().info(
+        self.get_logger().debug(
             f"msmt timestamp: {measurement_msg.header.stamp}, "
             f"(u, v): {(u, v)}, "
             f"ray_dir_enu: {ray_direction_enu}, "

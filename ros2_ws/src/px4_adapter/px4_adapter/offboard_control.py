@@ -1,6 +1,6 @@
 import rclpy
 from rclpy.node import Node
-
+import math
 
 from px4_msgs.msg import (OffboardControlMode, 
                             TrajectorySetpoint, 
@@ -10,6 +10,7 @@ from px4_msgs.msg import (OffboardControlMode,
                         )
 
 from drone_interfaces.msg import DroneCommand
+from geometry_msgs.msg import Vector3
 
 from px4_adapter.flight_sequence import (
     FlightAction,
@@ -56,11 +57,17 @@ class OffboardControl(Node):
             landing_duration = self.LANDING_DURATION,
             auto_land = self.auto_land,
         )
+        # NOTE : below is curerntly hardcoded and could be passed as parameter at startup? 
+        self.latest_commanded_position_ned = (0.0, 0.0, -1.30) # NED convention; up is NEGATIVE in z-direction
 
-        self.target_position = [0.0, 0.0, -1.30] # NED convention; up is NEGATIVE in z-direction
+##########################################################
+        self.active_yaw_mode: int = DroneCommand.YAW_MODE_IGNORE
 
         self.yaw_rate_radps_ned = None
         self.yaw_rate_arrival_time = None
+
+        self.yaw_rad_ned = None
+##########################################################
 
         self.has_received_vehicle_status = False
 
@@ -72,7 +79,7 @@ class OffboardControl(Node):
         # subscribers
         self.vehicle_ack_subscriber = self.create_subscription(VehicleCommandAck, "/fmu/out/vehicle_command_ack", self.on_vehicle_ack, PX4_SUB_QOS)
         self.vehicle_status_subscriber = self.create_subscription(VehicleStatus, '/fmu/out/vehicle_status_v1', self.on_vehicle_status, PX4_SUB_QOS)
-        self.yaw_command_subscriber = self.create_subscription(DroneCommand, '/drone_command', self.on_yaw_command, 10)
+        self.drone_command_subscriber = self.create_subscription(DroneCommand, '/drone_command', self.on_drone_command, 10)
 
 
 
@@ -100,8 +107,7 @@ class OffboardControl(Node):
 
     def publish_offboard_heartbeat(self) -> None:
         """signal for offboard position takeover"""
-
-
+        
         msg = OffboardControlMode()
         
         msg.timestamp = self.get_px4_timestamp_us()
@@ -117,21 +123,27 @@ class OffboardControl(Node):
         self.offboard_mode_publisher.publish(msg)
 
 
-    def publish_trajectory_setpoint(self, position: list[float], yaw_rate_cmd_ned: float | None) -> None:
+    def publish_trajectory_setpoint(self, position: tuple[float, float, float]) -> None:
 
         msg = TrajectorySetpoint()
 
         msg.timestamp = self.get_px4_timestamp_us()
         msg.position = position
 
-        if yaw_rate_cmd_ned is not None:
-            msg.yawspeed = yaw_rate_cmd_ned
 
-        else:
+        if self.active_yaw_mode == DroneCommand.YAW_MODE_ANGLE:
+            msg.yaw = self.yaw_rad_ned
             msg.yawspeed = float('nan')
 
+        elif self.active_yaw_mode == DroneCommand.YAW_MODE_RATE:
+            msg.yaw = float('nan')
+            msg.yawspeed = self.yaw_rate_radps_ned
 
-        msg.yaw = float('nan')
+
+        else:
+            msg.yaw = float('nan')
+            msg.yawspeed = float('nan')
+
 
         self.trajectory_setpoint_publisher.publish(msg)
 
@@ -156,13 +168,13 @@ class OffboardControl(Node):
         if self.yaw_rate_arrival_time is not None:
             elapsed_yaw_rate_cmd_sec = (current_time - self.yaw_rate_arrival_time).nanoseconds / 1e9
             if elapsed_yaw_rate_cmd_sec > YAW_RATE_TIMEOUT_SEC:
+                self.active_yaw_mode = DroneCommand.YAW_MODE_IGNORE
                 self._clear_cached_yaw_rate()
 
 
         if self.flight_sequence.continue_stream_setpoint():
             self.publish_offboard_heartbeat()
-            self.publish_trajectory_setpoint(position = self.target_position,
-                                            yaw_rate_cmd_ned = self.yaw_rate_radps_ned)
+            self.publish_trajectory_setpoint(position = self.latest_commanded_position_ned)
 
         action = self.flight_sequence.on_timer_advancement(
             dt_seconds=elapsed_since_callback
@@ -302,23 +314,43 @@ class OffboardControl(Node):
 
 
     ################################## DRONE COMMAND SUB METHOD ###################################
+    
 
-    def on_yaw_command(self, msg: DroneCommand) -> None:
+
+    def on_drone_command(self, msg: DroneCommand) -> None:
         """callback method for drone command subscriber"""
         
+        if msg.use_position is True:
+            self.latest_commanded_position_ned = _convert_enu_to_ned_vector3(msg.position_cmd)
+
+
+
+
         if msg.yaw_mode == msg.YAW_MODE_IGNORE:
+            self.active_yaw_mode = msg.YAW_MODE_IGNORE
             self._clear_cached_yaw_rate()
 
 
 
         elif msg.yaw_mode == msg.YAW_MODE_RATE:
+            self.active_yaw_mode = msg.YAW_MODE_RATE
             self.yaw_rate_arrival_time = self.get_clock().now()
             self.yaw_rate_radps_ned = _convert_yaw_rate_enu_to_ned(msg.yaw_rate_radps_enu)
 
 
+        elif msg.yaw_mode == msg.YAW_MODE_ANGLE:
+            self.active_yaw_mode = msg.YAW_MODE_ANGLE
+            self.yaw_rad_ned = _convert_yaw_angle_enu_to_ned(msg.yaw_rad_enu)
+
+
         else:
             self.get_logger().warning(f"Could not recognize valid yaw command mode: {msg.yaw_mode}")
+            self.active_yaw_mode = DroneCommand.YAW_MODE_IGNORE
             self._clear_cached_yaw_rate()
+
+
+
+
 
 
     def _clear_cached_yaw_rate(self) -> None:
@@ -328,11 +360,29 @@ class OffboardControl(Node):
 
     ################################## DRONE COMMAND SUB METHOD ###################################
 
+def _convert_yaw_angle_enu_to_ned(yaw_enu: float) -> float:
+    """ENU measures angles CCW from x-axis,
+    NED measures CW from the north; wrap to (-pi, pi) 
+    yaw_ned = wrap(pi/2 - yaw_enu) """
+    return ((math.pi / 2 - yaw_enu + math.pi) % (2 * math.pi) - math.pi) 
+
+
 def _convert_yaw_rate_enu_to_ned(rate: float) -> float:
     """ input: yaw_rate in ENU, rad/s
     output: yaw_rate in NED, rad/s"""
     return -rate
 
+
+def _convert_enu_to_ned_vector3(
+    vector_enu: Vector3,
+) -> tuple[float, float, float]:
+    # ENU: [east, north, up]
+    # NED: [north, east, down]
+    return (
+        vector_enu.y,
+        vector_enu.x,
+        -vector_enu.z,
+    )
 
 
 

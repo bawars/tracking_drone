@@ -125,6 +125,12 @@ def generate_launch_description():
     )
 
 
+    approaching_controller_node = Node(
+        package = 'control',
+        executable = 'approaching_controller',
+        parameters = [{'use_sim_time': True}],
+    )
+
     ##################################################
     ### TRANSFORM(s)
 
@@ -161,8 +167,9 @@ def generate_launch_description():
     launch_description.add_action(micro_xrce_launch)
     launch_description.add_action(offboard_control_node)
     launch_description.add_action(target_detector_node)
-    launch_description.add_action(tracking_controller_node)
+    # launch_description.add_action(tracking_controller_node)
     launch_description.add_action(drone_state_node)
+    launch_description.add_action(approaching_controller_node)
     launch_description.add_action(base_link_to_camera_link_tf_node)
     launch_description.add_action(camera_link_to_camera_optical_frame_tf_node)
 
