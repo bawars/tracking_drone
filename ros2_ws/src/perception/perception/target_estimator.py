@@ -18,6 +18,12 @@ from geometry_msgs.msg import TransformStamped
 
 from perception.perception_constants import FRAME_ID_MAP, FRAME_ID_GROUND
 
+
+### CONSTANTS
+MIN_RAY_SLOPE = 0.05        
+MAX_RANGE_M = 15.0          
+
+
 class TargetEstimator(Node):
 
     def __init__(self):
@@ -256,7 +262,7 @@ def intersect_ray_with_horizontal_plane(
 
     direction_z = direction_enu[2]
 
-    if abs(direction_z) < 1e-9:
+    if abs(direction_z) < MIN_RAY_SLOPE:
         return None
 
 
@@ -266,6 +272,9 @@ def intersect_ray_with_horizontal_plane(
 
 
     if distance_along_ray <= 0.0:
+        return None
+
+    if distance_along_ray >= MAX_RANGE_M:
         return None
 
 
