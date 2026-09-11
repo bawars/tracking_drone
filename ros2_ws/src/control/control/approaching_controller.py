@@ -14,6 +14,7 @@ from control.control_constants import FRAME_ID_MAP
 
 STANDOFF = 3.0
 MAX_TIMESTAMP_DIFFERENCE_NS = 100_000_000
+SAMPLES_TO_LATCH = 20
 
 
     
@@ -50,6 +51,11 @@ class ApproachingController(Node):
 
         self.latest_drone_position: Point | None = None
         self.latest_drone_timestamp: TimeMsg | None = None
+        
+        self.frozen_target: tuple[float, float, float] | None = None
+        self.estimate_samples: list[tuple[float, float, float]] = []
+
+
 
     def _validate_drone_state(self, target_timestamp: TimeMsg) -> bool:
 
@@ -85,12 +91,29 @@ class ApproachingController(Node):
             return
 
 
+
         # target estimate coordinates, frame_id MAP
         tx, ty, tz = (
                         msg.pose_estimate.pose.position.x,
                         msg.pose_estimate.pose.position.y,
                         msg.pose_estimate.pose.position.z,
                     )
+
+        if self.frozen_target is None:
+            self.estimate_samples.append((tx, ty, tz))
+
+            if len(self.estimate_samples) >= SAMPLES_TO_LATCH:
+                average_pose_estimate = tuple(
+                                            sum(coordinates)/len(self.estimate_samples) 
+                                            for coordinates in zip(*self.estimate_samples)
+                                            )
+                self.frozen_target = average_pose_estimate
+                
+            return
+        
+        tx, ty, tz = self.frozen_target
+
+
 
         dx, dy, dz = (
                         self.latest_drone_position.x,
@@ -184,7 +207,7 @@ def main(args=None):
     try:
         rclpy.spin(approaching_controller)
 
-    except:
+    finally:
         approaching_controller.destroy_node()
         rclpy.shutdown()
 
