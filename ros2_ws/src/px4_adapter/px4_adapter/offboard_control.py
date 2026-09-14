@@ -2,11 +2,13 @@ import rclpy
 from rclpy.node import Node
 import math
 
+
 from px4_msgs.msg import (OffboardControlMode, 
                             TrajectorySetpoint, 
                             VehicleCommand, 
                             VehicleCommandAck,
                             VehicleStatus,
+                            VehicleLocalPosition,
                         )
 
 from drone_interfaces.msg import DroneCommand
@@ -32,6 +34,8 @@ from px4_adapter.px4_constants import (
                         CMD_SET_MODE,
                         CMD_ARM_DISARM,
                         YAW_RATE_TIMEOUT_SEC,
+                        POSITION_TOLERANCE,
+                        SPEED_TOLERANCE,
                         )
 
 
@@ -60,6 +64,10 @@ class OffboardControl(Node):
         # NOTE : below is curerntly hardcoded and could be passed as parameter at startup? 
         self.latest_commanded_position_ned = (0.0, 0.0, -1.30) # NED convention; up is NEGATIVE in z-direction
 
+        # 
+        self.drone_position_ned = None
+        self.drone_velocity_ned = None
+
 ##########################################################
         self.active_yaw_mode: int = DroneCommand.YAW_MODE_IGNORE
 
@@ -77,10 +85,15 @@ class OffboardControl(Node):
         self.vehicle_command_publisher = self.create_publisher(VehicleCommand, "/fmu/in/vehicle_command", 10)
 
         # subscribers
-        self.vehicle_ack_subscriber = self.create_subscription(VehicleCommandAck, "/fmu/out/vehicle_command_ack", self.on_vehicle_ack, PX4_SUB_QOS)
-        self.vehicle_status_subscriber = self.create_subscription(VehicleStatus, '/fmu/out/vehicle_status_v1', self.on_vehicle_status, PX4_SUB_QOS)
-        self.drone_command_subscriber = self.create_subscription(DroneCommand, '/drone_command', self.on_drone_command, 10)
-
+        self.vehicle_ack_subscriber = self.create_subscription(msg_type=VehicleCommandAck, topic="/fmu/out/vehicle_command_ack", callback = self.on_vehicle_ack, qos_profile = PX4_SUB_QOS)
+        self.vehicle_status_subscriber = self.create_subscription(msg_type=VehicleStatus, topic='/fmu/out/vehicle_status_v1', callback = self.on_vehicle_status, qos_profile = PX4_SUB_QOS)
+        self.drone_command_subscriber = self.create_subscription(msg_type=DroneCommand, topic='/drone_command', callback = self.on_drone_command, qos_profile = 10)
+        
+        self.drone_position_subscriber = self.create_subscription(msg_type = VehicleLocalPosition, 
+                                                                        topic = "/fmu/out/vehicle_local_position_v1",
+                                                                        callback = self.on_drone_position,
+                                                                        qos_profile = PX4_SUB_QOS,
+                                                                        )
 
 
         self.previous_tick_time = self.get_clock().now()
@@ -176,8 +189,11 @@ class OffboardControl(Node):
             self.publish_offboard_heartbeat()
             self.publish_trajectory_setpoint(position = self.latest_commanded_position_ned)
 
+        at_setpoint = self._is_at_setpoint()
+
         action = self.flight_sequence.on_timer_advancement(
-            dt_seconds=elapsed_since_callback
+            dt_seconds=elapsed_since_callback,
+            at_setpoint = at_setpoint,
         )
 
         if self.flight_sequence.current_state == FlightState.FAILED:
@@ -313,6 +329,45 @@ class OffboardControl(Node):
         self.vehicle_command_publisher.publish(msg)
 
 
+### NOTE:  PLAN TO EXTRACT HELPERS / SOME METHODS INTO PKG LEVEL HELPER FILE #################################3
+
+    ################################## DRONE STATE SUB CALLBACK method ###################################
+
+    def on_drone_position(self, msg: VehicleLocalPosition):
+        """callback method on the drone's position state to ensure we are in a proper adequate position to start following control commands"""
+
+        if not msg.xy_valid or not msg.z_valid:
+            self.get_logger().error(f"Invalid xy_/z_ NED values; function returning...", throttle_duration_sec = 2.0)
+            self.drone_position_ned = None
+            return
+        
+        if not msg.v_xy_valid or not msg.v_z_valid:
+            self.get_logger().error(f"Invalid v_xy/v_z NED values; function returning...", throttle_duration_sec = 2.0)
+            self.drone_velocity_ned = None
+            return
+
+        self.drone_position_ned = [msg.x, msg.y, msg.z]
+        self.drone_velocity_ned = [msg.vx, msg.vy, msg.vz]
+
+
+    def _is_at_setpoint(self):
+        
+        if self.drone_position_ned is None or self.drone_velocity_ned is None:
+            return False
+
+        position_error = math.dist(self.drone_position_ned, self.latest_commanded_position_ned)
+        speed = math.hypot(*self.drone_velocity_ned)
+
+        if position_error < POSITION_TOLERANCE and speed < SPEED_TOLERANCE:
+            return True
+
+        else:
+            return False
+        
+
+
+
+
     ################################## DRONE COMMAND SUB METHOD ###################################
     
 
@@ -320,9 +375,11 @@ class OffboardControl(Node):
     def on_drone_command(self, msg: DroneCommand) -> None:
         """callback method for drone command subscriber"""
         
+        if self.flight_sequence.current_state is not FlightState.HOVERING:
+            return
+
         if msg.use_position is True:
             self.latest_commanded_position_ned = _convert_enu_to_ned_vector3(msg.position_cmd)
-
 
 
 
@@ -383,6 +440,11 @@ def _convert_enu_to_ned_vector3(
         vector_enu.x,
         -vector_enu.z,
     )
+
+
+################################## DRONE state SUB METHOD ###################################
+
+
 
 
 

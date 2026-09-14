@@ -48,3 +48,7 @@ MAX_SAMPLE_DIFF_US = 50_000 # 50 thousand microseconds --> 50 millisecs
 FRAME_ID_MAP = "map"
 FRAME_ID_BASE_LINK = "base_link"
 FRAME_ID_GROUND = "ground"
+
+
+POSITION_TOLERANCE = 0.15 #m
+SPEED_TOLERANCE = 0.1   # m/s
