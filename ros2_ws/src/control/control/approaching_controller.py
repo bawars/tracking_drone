@@ -7,17 +7,18 @@ import math
 from geometry_msgs.msg import Point
 from builtin_interfaces.msg import Time as TimeMsg
 
-from drone_interfaces.msg import TargetEstimate, DroneCommand, DroneState
+from drone_interfaces.msg import TargetEstimate, DroneCommand, DroneState, DroneReadiness
 from control.control_constants import FRAME_ID_MAP
 
 #Temprorary Constans
 
-STANDOFF = 3.0
+STANDOFF = 3.0 #m
 MAX_TIMESTAMP_DIFFERENCE_NS = 100_000_000
 SAMPLES_TO_LATCH = 20
 
 
-    
+
+
 
 class ApproachingController(Node):
 
@@ -25,6 +26,8 @@ class ApproachingController(Node):
     def __init__(self):
         
         super().__init__('approaching_controller')
+
+
 
         #subscriptions
         self.target_esimate_subscriber = self.create_subscription(
@@ -41,6 +44,15 @@ class ApproachingController(Node):
                                                         qos_profile = 10,        
                                                         )
 
+
+        self.drone_readiness_subscriber = self.create_subscription(
+            msg_type = DroneReadiness,
+            topic = '/drone_readiness',
+            callback = self.on_drone_readiness,
+            qos_profile = 10,
+        )
+
+
         # publishers
         self.drone_command_publisher = self.create_publisher(
                                                             msg_type = DroneCommand,
@@ -49,9 +61,14 @@ class ApproachingController(Node):
                                                         )
 
 
+
+
+
         self.latest_drone_position: Point | None = None
         self.latest_drone_timestamp: TimeMsg | None = None
         
+        self.is_drone_ready: bool = False
+
         self.frozen_target: tuple[float, float, float] | None = None
         self.estimate_samples: list[tuple[float, float, float]] = []
 
@@ -80,6 +97,10 @@ class ApproachingController(Node):
         self.latest_drone_timestamp = msg.header.stamp
 
 
+    def on_drone_readiness(self, msg: DroneReadiness):
+        """callback to assess drone readiness for control commands. bool which is True or False"""
+        self.is_drone_ready = msg.ready_for_commands
+
 
     def on_target_estimate(self, msg: TargetEstimate):
         """callback method for target_estimate subcription"""
@@ -90,16 +111,24 @@ class ApproachingController(Node):
         if not self._validate_drone_state(timestamp):
             return
 
+        if not self.is_drone_ready:
+            self.estimate_samples = []
+            return
+
+
 
 
         # target estimate coordinates, frame_id MAP
+        # we gather the target's ESTIMATED coordinates
         tx, ty, tz = (
                         msg.pose_estimate.pose.position.x,
                         msg.pose_estimate.pose.position.y,
                         msg.pose_estimate.pose.position.z,
                     )
 
+        # if the target is yet to be frozen, intialize freezing and assign average sample coords
         if self.frozen_target is None:
+
             self.estimate_samples.append((tx, ty, tz))
 
             if len(self.estimate_samples) >= SAMPLES_TO_LATCH:
