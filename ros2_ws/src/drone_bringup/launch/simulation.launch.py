@@ -110,7 +110,11 @@ def generate_launch_description():
         parameters = [{'use_sim_time': True}],
     )
 
-
+    target_estimator_node = Node(
+        package = 'perception',
+        executable = 'target_estimator',
+        parameters = [{'use_sim_time': True}],
+    )
 
     tracking_controller_node = Node(
         package = 'control',
@@ -167,6 +171,7 @@ def generate_launch_description():
     launch_description.add_action(micro_xrce_launch)
     launch_description.add_action(offboard_control_node)
     launch_description.add_action(target_detector_node)
+    launch_description.add_action(target_estimator_node)
     # launch_description.add_action(tracking_controller_node)
     launch_description.add_action(drone_state_node)
     launch_description.add_action(approaching_controller_node)
