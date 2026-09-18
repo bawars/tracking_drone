@@ -11,7 +11,7 @@ from px4_msgs.msg import (OffboardControlMode,
                             VehicleLocalPosition,
                         )
 
-from drone_interfaces.msg import DroneCommand
+from drone_interfaces.msg import DroneCommand, DroneReadiness
 from geometry_msgs.msg import Vector3
 
 from px4_adapter.flight_sequence import (
@@ -83,6 +83,8 @@ class OffboardControl(Node):
         self.offboard_mode_publisher = self.create_publisher(OffboardControlMode, "/fmu/in/offboard_control_mode", 10)
         self.trajectory_setpoint_publisher = self.create_publisher(TrajectorySetpoint, "/fmu/in/trajectory_setpoint", 10)
         self.vehicle_command_publisher = self.create_publisher(VehicleCommand, "/fmu/in/vehicle_command", 10)
+
+        self.drone_readiness_publisher = self.create_publisher(msg_type = DroneReadiness, topic="/drone_readiness", qos_profile=10)
 
         # subscribers
         self.vehicle_ack_subscriber = self.create_subscription(msg_type=VehicleCommandAck, topic="/fmu/out/vehicle_command_ack", callback = self.on_vehicle_ack, qos_profile = PX4_SUB_QOS)
@@ -168,7 +170,13 @@ class OffboardControl(Node):
         elapsed_since_callback = (current_time - self.previous_tick_time).nanoseconds / 1e9
 
         self.previous_tick_time = current_time
+        
+        readiness_msg = DroneReadiness()
+        readiness_msg.header.stamp = current_time.to_msg()
+        readiness_msg.ready_for_commands = (self.flight_sequence.current_state == FlightState.HOVERING)
+        self.drone_readiness_publisher.publish(readiness_msg)
 
+    
         if self.flight_sequence.current_state == FlightState.STARTING:
 
             if not (
