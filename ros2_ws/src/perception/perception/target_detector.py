@@ -194,6 +194,18 @@ def detect(
     max_contour = max(contours, key=cv2.contourArea)   # sort contours by cv2 method contourArea, grab maximal one
     x,y,w,h = cv2.boundingRect(max_contour)     # highlight ROI; x,y offsets + width and height
 
+    img_height, img_width = img_rgb.shape[:2]    # image dimensions 
+
+    # check if box touches any frame edges (i.e. fully in frame or not)
+    if (
+        x == 0
+        or y == 0
+        or x + w == img_width
+        or y + h == img_height
+        ):
+        return None
+
+
 
     contour_area = cv2.contourArea(max_contour)
     box_area = w*h
