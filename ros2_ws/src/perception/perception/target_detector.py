@@ -8,12 +8,13 @@ import numpy as np
 from cv_bridge import CvBridge
 
 from sensor_msgs.msg import Image
-from drone_interfaces.msg import TargetMeasurement
+from drone_interfaces.msg import TargetMeasurement, TargetLock
 from rcl_interfaces.msg import SetParametersResult
 
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
 
-from perception.perception_constants import H_DEFAULT, S_DEFAULT, V_DEFAULT, H_LIMITS, SV_LIMITS, H_LOW, H_HIGH, S_LOW, S_HIGH, V_LOW, V_HIGH
+from perception.perception_constants import H_DEFAULT, S_DEFAULT, V_DEFAULT, H_LIMITS, SV_LIMITS, H_LOW, H_HIGH, S_LOW, S_HIGH, V_LOW, V_HIGH, LOST_TIMEOUT
 
 
 from typing import NamedTuple
@@ -48,6 +49,13 @@ class TargetDetector(Node):
                                                                 '/target_detector/image_annotated',
                                                                 10)
         
+        self.target_lock_publisher = self.create_publisher(msg_type = TargetLock,
+                                                        topic = '/target_lock',
+                                                        qos_profile = 10)
+        
+        self.last_detection_time_s: float | None = None    # sim time seconds of last unclipped detection. None = never seen
+
+
         self.bridge = CvBridge()    # opencv - ros bridge
 
         #hsv threshold values
@@ -79,6 +87,7 @@ class TargetDetector(Node):
 
         self.add_on_set_parameters_callback(self.on_parameter_change)
         
+
 
 
     def _build_hsv_arrays(self) -> None:
@@ -133,14 +142,16 @@ class TargetDetector(Node):
 
 
     def on_image(self, image_msg: Image) -> None:
-        """callback method for reading/subscribing to camera image and publishing it 
+        """callback method for subscribing to camera image and publishing it 
         as TargetMeasurement along with annotated image.
 
         pixel in --> ROI + confidence + annotation out;
         ROS boundary"""
 
         img_rgb = self.bridge.imgmsg_to_cv2(image_msg, desired_encoding = 'rgb8') # convert msg to array    # notice, RGB order. opencv has BGR order
-   
+                
+        img_time_s = Time.from_msg(image_msg.header.stamp).nanoseconds * 1e-9
+
 
         detection = detect(
             img_rgb= img_rgb,
@@ -148,10 +159,22 @@ class TargetDetector(Node):
             upper_hsv = self._ub_hsv,
         )
         
+        if detection is not None:
+            self.last_detection_time_s = img_time_s 
+        
+        lock_msg = TargetLock()
+        lock_msg.header = image_msg.header
+        
+        lock_msg.target_locked = is_target_locked(current_time_s = img_time_s, 
+                                        last_detection_time_s = self.last_detection_time_s, 
+                                        timeout_s = LOST_TIMEOUT)
+
+        self.target_lock_publisher.publish(lock_msg)
+
+            
         if detection is None:
             self.get_logger().debug("No target detected")
             return
-
 
         annotated_rgb = draw_detection(img_rgb, detection)
         annotated_msg = self.bridge.cv2_to_imgmsg(annotated_rgb, encoding='rgb8')
@@ -235,7 +258,12 @@ def draw_detection(
 
 
 
+def is_target_locked(current_time_s: float, last_detection_time_s: float | None, timeout_s: float) -> bool:
+    """helper function for determining if target is locked, base on a timeout deadline"""
+    if last_detection_time_s is None:
+        return False
 
+    return (current_time_s - last_detection_time_s) <= timeout_s    # return True or False by default.
 
 def main(args=None):
 

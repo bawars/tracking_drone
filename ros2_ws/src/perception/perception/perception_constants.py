@@ -27,3 +27,9 @@ SV_LIMITS = (0, 255) # saturation, v
 # CAMERA_OPTICAL_FRAME = "camera_optical_frame"
 FRAME_ID_MAP = "map"
 FRAME_ID_GROUND = "ground"
+
+
+########################################################
+#### TARGET LOCK MSG + NODE constant
+
+LOST_TIMEOUT = 0.5  # seconds
