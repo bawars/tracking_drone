@@ -21,6 +21,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
 	"msg/DroneCommand.msg"
 	"msg/TrackingState.msg"
   "msg/DroneReadiness.msg"
+  "msg/TargetLock.msg"
 	DEPENDENCIES std_msgs geometry_msgs sensor_msgs
 	)
 
