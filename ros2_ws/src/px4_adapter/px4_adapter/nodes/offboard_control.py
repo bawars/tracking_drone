@@ -14,7 +14,7 @@ from px4_msgs.msg import (OffboardControlMode,
 from drone_interfaces.msg import DroneCommand, DroneReadiness
 from geometry_msgs.msg import Vector3
 
-from px4_adapter.flight_sequence import (
+from px4_adapter.domain.flight_sequence import (
     FlightAction,
     FlightSequence,
     FlightState,
