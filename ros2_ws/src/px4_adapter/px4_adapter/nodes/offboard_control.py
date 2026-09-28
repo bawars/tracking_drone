@@ -12,13 +12,17 @@ from px4_msgs.msg import (OffboardControlMode,
                         )
 
 from drone_interfaces.msg import DroneCommand, DroneReadiness
-from geometry_msgs.msg import Vector3
 
 from px4_adapter.domain.flight_sequence import (
     FlightAction,
     FlightSequence,
     FlightState,
     AckOutcome
+)
+from px4_adapter.domain.frames import (
+    enu_to_ned, 
+    yaw_enu_to_ned, 
+    yaw_rate_enu_to_ned
 )
 
 from px4_adapter.px4_constants import (
@@ -387,7 +391,8 @@ class OffboardControl(Node):
             return
 
         if msg.use_position is True:
-            self.latest_commanded_position_ned = _convert_enu_to_ned_vector3(msg.position_cmd)
+            p = msg.position_cmd
+            self.latest_commanded_position_ned = enu_to_ned((p.x, p.y, p.z))
 
 
 
@@ -400,12 +405,12 @@ class OffboardControl(Node):
         elif msg.yaw_mode == msg.YAW_MODE_RATE:
             self.active_yaw_mode = msg.YAW_MODE_RATE
             self.yaw_rate_arrival_time = self.get_clock().now()
-            self.yaw_rate_radps_ned = _convert_yaw_rate_enu_to_ned(msg.yaw_rate_radps_enu)
+            self.yaw_rate_radps_ned = yaw_rate_enu_to_ned(msg.yaw_rate_radps_enu)
 
 
         elif msg.yaw_mode == msg.YAW_MODE_ANGLE:
             self.active_yaw_mode = msg.YAW_MODE_ANGLE
-            self.yaw_rad_ned = _convert_yaw_angle_enu_to_ned(msg.yaw_rad_enu)
+            self.yaw_rad_ned = yaw_enu_to_ned(msg.yaw_rad_enu)
 
 
         else:
@@ -423,31 +428,6 @@ class OffboardControl(Node):
         self.yaw_rate_arrival_time = None
 
 
-    ################################## DRONE COMMAND SUB METHOD ###################################
-
-def _convert_yaw_angle_enu_to_ned(yaw_enu: float) -> float:
-    """ENU measures angles CCW from x-axis,
-    NED measures CW from the north; wrap to (-pi, pi) 
-    yaw_ned = wrap(pi/2 - yaw_enu) """
-    return ((math.pi / 2 - yaw_enu + math.pi) % (2 * math.pi) - math.pi) 
-
-
-def _convert_yaw_rate_enu_to_ned(rate: float) -> float:
-    """ input: yaw_rate in ENU, rad/s
-    output: yaw_rate in NED, rad/s"""
-    return -rate
-
-
-def _convert_enu_to_ned_vector3(
-    vector_enu: Vector3,
-) -> tuple[float, float, float]:
-    # ENU: [east, north, up]
-    # NED: [north, east, down]
-    return (
-        vector_enu.y,
-        vector_enu.x,
-        -vector_enu.z,
-    )
 
 
 ################################## DRONE state SUB METHOD ###################################

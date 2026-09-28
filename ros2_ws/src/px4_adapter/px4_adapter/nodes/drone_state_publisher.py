@@ -1,12 +1,12 @@
 import rclpy
 from rclpy.node import Node
 
-from collections.abc import Sequence
-
-from scipy.spatial.transform import Rotation
 
 from px4_msgs.msg import VehicleLocalPosition, VehicleAttitude
 from px4_adapter.px4_constants import PX4_SUB_QOS, MAX_SAMPLE_DIFF_US, FRAME_ID_MAP, FRAME_ID_BASE_LINK, FRAME_ID_GROUND
+from px4_adapter.domain.frames import ned_to_enu, attitude_frd_ned_to_flu_enu
+
+
 from drone_interfaces.msg import DroneState
 from builtin_interfaces.msg import Time
 from geometry_msgs.msg import TransformStamped
@@ -111,8 +111,8 @@ class DroneStatePublisher(Node):
 
             
         
-        drone_position_enu = _convert_ned_to_enu_vector3(msg.x, msg.y, msg.z)
-        drone_velocity_enu = _convert_ned_to_enu_vector3(msg.vx, msg.vy, msg.vz)
+        drone_position_enu = ned_to_enu((msg.x, msg.y, msg.z))
+        drone_velocity_enu = ned_to_enu((msg.vx, msg.vy, msg.vz))
 
         drone_state_msg = DroneState()
         drone_state_msg.header.frame_id = FRAME_ID_MAP  # FRAME_ID is our local ENU world frame, from PX4 local estimator origin
@@ -169,7 +169,10 @@ class DroneStatePublisher(Node):
         input:  q representing FRD → NED
         output: q representing FLU → ENU """
 
-        self.latest_quat_flu_to_enu = _convert_attitude_frd_ned_to_flu_enu(msg.q)
+        w, x, y, z = msg.q
+        self.latest_quat_flu_to_enu = attitude_frd_ned_to_flu_enu(q_xyzw = (x, y, z ,w))
+        
+        
         self.latest_quat_flu_to_enu_timestamp_us = msg.timestamp_sample
 
 
@@ -189,37 +192,9 @@ def _convert_timestamp_us_to_ros_time(px4_timestamp_us: int) -> Time:
 
 
 
-def _convert_ned_to_enu_vector3(
-    x1_ned: float,
-    x2_ned: float,
-    x3_ned: float,
-) -> tuple[float, float, float]:
-    # NED: [north, east, down]; ENU: [east, north, up]
-    return (x2_ned, x1_ned, -x3_ned)
 
 
 
-def _convert_attitude_frd_ned_to_flu_enu(quat: Sequence[float]) -> tuple[float, float, float, float]:
-    """converter helper function:
-    input: PX4 quaternion (w,x,y,z); FRD->NED
-    output: ROS quaternion; (x,y,z,w); FLU->ENU"""
-    
-    w, x, y, z = quat
-
-    rotation_frd_to_ned = Rotation.from_quat([x, y, z, w])
-    rotation_flu_to_frd = Rotation.from_euler("x", 180, degrees=True)
-
-    rotation_ned_to_enu = Rotation.from_matrix([
-        [0, 1,  0],
-        [1, 0,  0],
-        [0, 0, -1],
-    ])
-
-    rotation_flu_to_enu = (
-        rotation_ned_to_enu * rotation_frd_to_ned * rotation_flu_to_frd
-        )
-    
-    return tuple(rotation_flu_to_enu.as_quat())
 
 
 def main(args=None):
