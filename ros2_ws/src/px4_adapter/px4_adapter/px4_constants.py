@@ -37,8 +37,7 @@ PX4_SUB_QOS = QoSProfile(
 
 
 ##########################################################################################
-# DRONECOMMAND RELATED CONSTANTS
-YAW_RATE_TIMEOUT_SEC = 0.3
+
 
 
 ########################################################################################
@@ -49,6 +48,3 @@ FRAME_ID_MAP = "map"
 FRAME_ID_BASE_LINK = "base_link"
 FRAME_ID_GROUND = "ground"
 
-
-POSITION_TOLERANCE = 0.15 #m
-SPEED_TOLERANCE = 0.1   # m/s

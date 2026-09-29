@@ -17,12 +17,18 @@ from px4_adapter.domain.flight_sequence import (
     FlightAction,
     FlightSequence,
     FlightState,
-    AckOutcome
+    AckOutcome,
+    FlightSequenceConfig,
 )
 from px4_adapter.domain.frames import (
     enu_to_ned, 
     yaw_enu_to_ned, 
     yaw_rate_enu_to_ned
+)
+
+from px4_adapter.domain.setpoints import(
+    SetpointConfig,
+    SettleTolerance,
 )
 
 from px4_adapter.px4_constants import (
@@ -37,10 +43,10 @@ from px4_adapter.px4_constants import (
                         PX4_SUB_QOS,
                         CMD_SET_MODE,
                         CMD_ARM_DISARM,
-                        YAW_RATE_TIMEOUT_SEC,
-                        POSITION_TOLERANCE,
-                        SPEED_TOLERANCE,
                         )
+
+
+
 
 
 
@@ -48,27 +54,28 @@ class OffboardControl(Node):
 
     """ROS interface; responsible for communicating with PX4 firmware;
     prepares for offboarding mode"""
+    # Heartbeat/setpoint rate to PX4. PX4 drops offboard mode if this stream
+    # stops for ~0.5 s.
 
-    OFFBORDING_DURATION= 1.1
-    LANDING_DURATION = 15
-
+    HEARTBEAT_PERIOD_S = 0.1
+    
     def __init__(self):
         super().__init__('offboard_control')    # node name
         self.get_logger().info('Offboard Control process initiated')
+
+        self.setpoint_config = SetpointConfig()
+        self.settle_tolerance = SettleTolerance()
+        self.latest_commanded_position_ned = self.setpoint_config.initial_position_ned
 
         # parameters
         self.declare_parameter('auto_land', False)
         self.auto_land = self.get_parameter('auto_land').value
 
         self.flight_sequence = FlightSequence(
-            offboarding_duration = self.OFFBORDING_DURATION,
-            landing_duration = self.LANDING_DURATION,
-            auto_land = self.auto_land,
+            config = FlightSequenceConfig(auto_land=self.auto_land)
         )
-        # NOTE : below is curerntly hardcoded and could be passed as parameter at startup? 
-        self.latest_commanded_position_ned = (0.0, 0.0, -1.30) # NED convention; up is NEGATIVE in z-direction
 
-        # 
+        
         self.drone_position_ned = None
         self.drone_velocity_ned = None
 
@@ -104,9 +111,8 @@ class OffboardControl(Node):
 
         self.previous_tick_time = self.get_clock().now()
 
-        timer_period = 0.1
         self.timer = self.create_timer(
-            timer_period,
+            self.HEARTBEAT_PERIOD_S,
             self.send_position_cmd,
         )
 
@@ -192,7 +198,7 @@ class OffboardControl(Node):
 
         if self.yaw_rate_arrival_time is not None:
             elapsed_yaw_rate_cmd_sec = (current_time - self.yaw_rate_arrival_time).nanoseconds / 1e9
-            if elapsed_yaw_rate_cmd_sec > YAW_RATE_TIMEOUT_SEC:
+            if elapsed_yaw_rate_cmd_sec > self.setpoint_config.yaw_rate_timeout_s:
                 self.active_yaw_mode = DroneCommand.YAW_MODE_IGNORE
                 self._clear_cached_yaw_rate()
 
@@ -370,7 +376,7 @@ class OffboardControl(Node):
         position_error = math.dist(self.drone_position_ned, self.latest_commanded_position_ned)
         speed = math.hypot(*self.drone_velocity_ned)
 
-        if position_error < POSITION_TOLERANCE and speed < SPEED_TOLERANCE:
+        if position_error < self.settle_tolerance.position_m and speed < self.settle_tolerance.speed_mps:
             return True
 
         else:
