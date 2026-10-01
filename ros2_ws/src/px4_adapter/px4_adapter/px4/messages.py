@@ -2,7 +2,10 @@
 
 Plain functions: no ROS node, no publishing, no logging, no decisions """
 
-from px4_msgs.msg import VehicleCommand, VehicleCommandAck
+from dataclasses import dataclass
+from builtin_interfaces.msg import Time
+
+from px4_msgs.msg import VehicleCommand, VehicleCommandAck, VehicleAttitude, VehicleLocalPosition
 
 from px4_adapter.domain.flight_sequence import AckOutcome, FlightAction
 from px4_adapter.px4.protocol import (
@@ -72,3 +75,34 @@ def ack_outcome(result: int) -> AckOutcome:
     if result == VehicleCommandAck.VEHICLE_CMD_RESULT_TEMPORARILY_REJECTED:
         return AckOutcome.RETRYABLE_FAILURE
     return AckOutcome.TERMINAL_FAILURE
+
+
+
+@dataclass(frozen=True)
+class LocalPositionNed:
+    """Drone position (m) and velocity (m/s) from PX4, in NED."""
+
+    position: tuple[float, float, float]
+    velocity: tuple[float, float, float]
+
+
+def read_local_position(msg: VehicleLocalPosition) -> LocalPositionNed | None:
+    """Position and velocity from PX4, or None if PX4 marks any of them invalid."""
+    if not (msg.xy_valid and msg.z_valid and msg.v_xy_valid and msg.v_z_valid):
+        return None
+    return LocalPositionNed(
+        position=(msg.x, msg.y, msg.z),
+        velocity=(msg.vx, msg.vy, msg.vz),
+    )
+
+
+def read_attitude_xyzw(msg: VehicleAttitude) -> tuple[float, float, float, float]:
+    """PX4 sends the quaternion as (w, x, y, z); return it as (x, y, z, w)."""
+    w, x, y, z = msg.q
+    return (float(x), float(y), float(z), float(w))
+
+
+def px4_time_to_ros(timestamp_us: int) -> Time:
+    """PX4 timestamp (microseconds) as a ROS Time message."""
+    seconds, remaining_us = divmod(timestamp_us, 1_000_000)
+    return Time(sec=seconds, nanosec=remaining_us * 1_000)

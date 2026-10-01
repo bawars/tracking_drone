@@ -5,10 +5,9 @@ from rclpy.node import Node
 from px4_msgs.msg import VehicleLocalPosition, VehicleAttitude
 from px4_adapter.px4.protocol import PX4_SUB_QOS, TOPIC_VEHICLE_LOCAL_POSITION, TOPIC_VEHICLE_ATTITUDE
 from px4_adapter.domain.frames import ned_to_enu, attitude_frd_ned_to_flu_enu
-
+from px4_adapter.px4.messages import read_local_position, read_attitude_xyzw, px4_time_to_ros
 
 from drone_interfaces.msg import DroneState
-from builtin_interfaces.msg import Time
 from geometry_msgs.msg import TransformStamped
 from tf2_ros import TransformBroadcaster, StaticTransformBroadcaster
 
@@ -72,7 +71,7 @@ class DroneStatePublisher(Node):
 
 
         tf_ground = TransformStamped()
-        tf_ground.header.stamp = _convert_timestamp_us_to_ros_time(msg.timestamp_sample)
+        tf_ground.header.stamp = px4_time_to_ros(msg.timestamp_sample)
         tf_ground.header.frame_id = FRAME_ID_MAP
         tf_ground.child_frame_id = FRAME_ID_GROUND
 
@@ -93,17 +92,15 @@ class DroneStatePublisher(Node):
         """callback function for VehicleLocalPosition subscription
         NOTE: PX4 returns position in *NED* FORMAT! We convert it into enu for our dronestate"""
 
-        timestamp = _convert_timestamp_us_to_ros_time(msg.timestamp_sample)
+        timestamp = px4_time_to_ros(msg.timestamp_sample)
 
         self._maybe_update_ground_frame(msg)
 
-        if not msg.xy_valid or not msg.z_valid:
-            self.get_logger().error(f"Invalid xy_/z_ NED values; function returning...")
+        reading = read_local_position(msg)
+        if reading is None:
+            self.get_logger().error("Invalid position/velocity from PX4", throttle_duration_sec=2.0)
             return
-        
-        if not msg.v_xy_valid or not msg.v_z_valid:
-            self.get_logger().error(f"Invalid v_xy/v_z NED values; function returning...")
-            return
+
             
 
         if (self.latest_quat_flu_to_enu is None 
@@ -115,8 +112,8 @@ class DroneStatePublisher(Node):
 
             
         
-        drone_position_enu = ned_to_enu((msg.x, msg.y, msg.z))
-        drone_velocity_enu = ned_to_enu((msg.vx, msg.vy, msg.vz))
+        drone_position_enu = ned_to_enu(reading.position)
+        drone_velocity_enu = ned_to_enu(reading.velocity)
 
         drone_state_msg = DroneState()
         drone_state_msg.header.frame_id = FRAME_ID_MAP  # FRAME_ID is our local ENU world frame, from PX4 local estimator origin
@@ -173,30 +170,8 @@ class DroneStatePublisher(Node):
         input:  q representing FRD → NED
         output: q representing FLU → ENU """
 
-        w, x, y, z = msg.q
-        self.latest_quat_flu_to_enu = attitude_frd_ned_to_flu_enu(q_xyzw = (x, y, z ,w))
-        
-        
+        self.latest_quat_flu_to_enu = attitude_frd_ned_to_flu_enu(read_attitude_xyzw(msg))
         self.latest_quat_flu_to_enu_timestamp_us = msg.timestamp_sample
-
-
-
-
-    
-
-
-def _convert_timestamp_us_to_ros_time(px4_timestamp_us: int) -> Time:
-    seconds, remaining_us = divmod(px4_timestamp_us, 1_000_000)
-
-    ros_time = Time()
-    ros_time.sec = seconds
-    ros_time.nanosec = remaining_us * 1_000
-
-    return ros_time    
-
-
-
-
 
 
 

@@ -46,6 +46,8 @@ from px4_adapter.px4.messages import (
     is_addressed_to_us,
     is_answer_to,
     ack_outcome,
+    read_local_position,
+    LocalPositionNed
 )
 
 
@@ -77,8 +79,8 @@ class OffboardControl(Node):
         )
 
         
-        self.drone_position_ned = None
-        self.drone_velocity_ned = None
+        self.latest_local_position: LocalPositionNed | None = None
+
 
 ##########################################################
         self.active_yaw_mode: int = DroneCommand.YAW_MODE_IGNORE
@@ -275,29 +277,21 @@ class OffboardControl(Node):
     ################################## DRONE STATE SUB CALLBACK method ###################################
 
     def on_drone_position(self, msg: VehicleLocalPosition):
-        """callback method on the drone's position state to ensure we are in a proper adequate position to start following control commands"""
+        """Keep the latest valid position/velocity (None while PX4 marks them invalid)."""
+        self.latest_local_position = read_local_position(msg)
+        if self.latest_local_position is None:
+            self.get_logger().error("Invalid position/velocity from PX4", throttle_duration_sec=2.0)
 
-        if not msg.xy_valid or not msg.z_valid:
-            self.get_logger().error(f"Invalid xy_/z_ NED values; function returning...", throttle_duration_sec = 2.0)
-            self.drone_position_ned = None
-            return
-        
-        if not msg.v_xy_valid or not msg.v_z_valid:
-            self.get_logger().error(f"Invalid v_xy/v_z NED values; function returning...", throttle_duration_sec = 2.0)
-            self.drone_velocity_ned = None
-            return
-
-        self.drone_position_ned = [msg.x, msg.y, msg.z]
-        self.drone_velocity_ned = [msg.vx, msg.vy, msg.vz]
 
 
     def _is_at_setpoint(self):
         
-        if self.drone_position_ned is None or self.drone_velocity_ned is None:
+        reading = self.latest_local_position
+        if reading is None:
             return False
 
-        position_error = math.dist(self.drone_position_ned, self.latest_commanded_position_ned)
-        speed = math.hypot(*self.drone_velocity_ned)
+        position_error = math.dist(reading.position, self.latest_commanded_position_ned)
+        speed = math.hypot(*reading.velocity)
 
         if position_error < self.settle_tolerance.position_m and speed < self.settle_tolerance.speed_mps:
             return True
