@@ -132,12 +132,22 @@ class FlightSequence:
 
 
     def continue_stream_setpoint(self) -> bool:
-        """Return True while position setpoints should continue streaming."""
+        """Return True while position setpoints should continue streaming.
+
+        Streaming stops in LANDING (PX4's land mode is in control) and in FAILED.
+        Stopping in FAILED is deliberate: PX4 notices the stream is gone within
+        ~0.5 s and runs its own offboard-loss failsafe (set by a PX4 parameter).
+        """
         return self.current_state not in (
             FlightState.LANDING,
             FlightState.FAILED,
         )
 
+
+    def accepts_commands(self) -> bool:
+        """True once takeoff has settled: the drone is ready to take commands"""
+        return self.current_state == FlightState.HOVERING
+        
     def on_timer_advancement(
         self,
         dt_seconds: float,

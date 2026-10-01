@@ -183,7 +183,7 @@ class OffboardControl(Node):
         
         readiness_msg = DroneReadiness()
         readiness_msg.header.stamp = current_time.to_msg()
-        readiness_msg.ready_for_commands = (self.flight_sequence.current_state == FlightState.HOVERING)
+        readiness_msg.ready_for_commands = self.flight_sequence.accepts_commands()
         self.drone_readiness_publisher.publish(readiness_msg)
 
     
@@ -209,10 +209,14 @@ class OffboardControl(Node):
 
         at_setpoint = self._is_at_setpoint()
 
+        previous_state = self.flight_sequence.current_state
+
         action = self.flight_sequence.on_timer_advancement(
             dt_seconds=elapsed_since_callback,
             at_setpoint = at_setpoint,
         )
+        # log any eventual state changes
+        self._log_state_change(previous_state, self.flight_sequence.current_state)
 
         if self.flight_sequence.current_state == FlightState.FAILED:
             self.pending_command = None
@@ -290,16 +294,23 @@ class OffboardControl(Node):
         if outcome == AckOutcome.ACCEPTED or new_state == FlightState.FAILED:
             self.pending_command = None
 
-        if new_state != previous_state:
-            log_message = f"Flight state changed: {previous_state.name} -> {new_state.name}"
-
-            if new_state == FlightState.FAILED:
-                self.get_logger().error(log_message)
-            else:
-                self.get_logger().info(log_message)
+        self._log_state_change(previous_state, new_state)
 
         if action is not None:
             self.execute_flight_action(action)
+
+
+
+    def _log_state_change(self, previous: FlightState, new: FlightState) -> None:
+        """Log a flight state change; FAILED is logged as an error."""
+        if new == previous:
+            return
+        message = f"Flight state changed: {previous.name} -> {new.name}"
+        if new == FlightState.FAILED:
+            self.get_logger().error(message)
+        else:
+            self.get_logger().info(message)
+
 
 
     def publish_vehicle_cmd(self,
@@ -386,7 +397,7 @@ class OffboardControl(Node):
     def on_drone_command(self, msg: DroneCommand) -> None:
         """callback method for drone command subscriber"""
         
-        if self.flight_sequence.current_state is not FlightState.HOVERING:
+        if not self.flight_sequence.accepts_commands():
             return
 
         if msg.use_position is True:
