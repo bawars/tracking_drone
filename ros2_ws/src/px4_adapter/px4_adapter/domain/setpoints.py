@@ -5,7 +5,7 @@ class SetpointConfig:
 
     """settings for the position and yaw targets sent to PX4"""
 
-    initial_position_ned: tuple[float, float, float] = (0.0, 0.0, -1.30)
+    initial_position_ned: tuple[float, float, float] = (0.0, 0.0, -1.7)
     yaw_rate_timeout_s: float = 0.3    # stop turning if no new turn commands come within this time
 
 
