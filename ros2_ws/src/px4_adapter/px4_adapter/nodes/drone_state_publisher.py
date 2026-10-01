@@ -3,7 +3,7 @@ from rclpy.node import Node
 
 
 from px4_msgs.msg import VehicleLocalPosition, VehicleAttitude
-from px4_adapter.px4_constants import PX4_SUB_QOS, MAX_SAMPLE_DIFF_US, FRAME_ID_MAP, FRAME_ID_BASE_LINK, FRAME_ID_GROUND
+from px4_adapter.px4.protocol import PX4_SUB_QOS, TOPIC_VEHICLE_LOCAL_POSITION, TOPIC_VEHICLE_ATTITUDE
 from px4_adapter.domain.frames import ned_to_enu, attitude_frd_ned_to_flu_enu
 
 
@@ -14,6 +14,10 @@ from tf2_ros import TransformBroadcaster, StaticTransformBroadcaster
 
 
 
+MAX_SAMPLE_DIFF_US = 50_000   # max gap between position and attitude samples (50 ms)
+FRAME_ID_MAP = "map"
+FRAME_ID_BASE_LINK = "base_link"
+FRAME_ID_GROUND = "ground"
 
  
 
@@ -27,13 +31,13 @@ class DroneStatePublisher(Node):
 
         #subscribers
         self.px4_ned_position_subscriber = self.create_subscription(msg_type = VehicleLocalPosition, 
-                                                                        topic = "/fmu/out/vehicle_local_position_v1",
+                                                                        topic = TOPIC_VEHICLE_LOCAL_POSITION,
                                                                         callback = self.on_vehicle_position,
                                                                         qos_profile = PX4_SUB_QOS,
                                                                         )
 
         self.px4_frd_attitude_subscriber = self.create_subscription(msg_type = VehicleAttitude,
-                                                                    topic = '/fmu/out/vehicle_attitude',
+                                                                    topic = TOPIC_VEHICLE_ATTITUDE,
                                                                     callback = self.on_vehicle_attitude,
                                                                     qos_profile = PX4_SUB_QOS,
                                                                     )

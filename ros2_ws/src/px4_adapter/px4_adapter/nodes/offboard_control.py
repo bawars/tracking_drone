@@ -31,11 +31,10 @@ from px4_adapter.domain.setpoints import(
     SettleTolerance,
 )
 
-from px4_adapter.px4_constants import (
+from px4_adapter.px4.protocol import (
                         PX4_BASE_MODE_CUSTOM,
                         PX4_MAIN_MODE_OFFBOARD, 
                         ARM, 
-                        DISARM,
                         TARGET_SYSTEM_ID,
                         SOURCE_SYSTEM_ID,
                         MAV_COMP_ID_AUTOPILOT,
@@ -43,6 +42,12 @@ from px4_adapter.px4_constants import (
                         PX4_SUB_QOS,
                         CMD_SET_MODE,
                         CMD_ARM_DISARM,
+                        TOPIC_OFFBOARD_CONTROL_MODE,
+                        TOPIC_TRAJECTORY_SETPOINT,
+                        TOPIC_VEHICLE_COMMAND,
+                        TOPIC_VEHICLE_COMMAND_ACK,
+                        TOPIC_VEHICLE_STATUS,
+                        TOPIC_VEHICLE_LOCAL_POSITION,
                         )
 
 
@@ -91,19 +96,19 @@ class OffboardControl(Node):
         self.has_received_vehicle_status = False
 
         # publishers
-        self.offboard_mode_publisher = self.create_publisher(OffboardControlMode, "/fmu/in/offboard_control_mode", 10)
-        self.trajectory_setpoint_publisher = self.create_publisher(TrajectorySetpoint, "/fmu/in/trajectory_setpoint", 10)
-        self.vehicle_command_publisher = self.create_publisher(VehicleCommand, "/fmu/in/vehicle_command", 10)
+        self.offboard_mode_publisher = self.create_publisher(OffboardControlMode, TOPIC_OFFBOARD_CONTROL_MODE, 10)
+        self.trajectory_setpoint_publisher = self.create_publisher(TrajectorySetpoint, TOPIC_TRAJECTORY_SETPOINT, 10)
+        self.vehicle_command_publisher = self.create_publisher(VehicleCommand, TOPIC_VEHICLE_COMMAND, 10)
 
         self.drone_readiness_publisher = self.create_publisher(msg_type = DroneReadiness, topic="/drone_readiness", qos_profile=10)
 
         # subscribers
-        self.vehicle_ack_subscriber = self.create_subscription(msg_type=VehicleCommandAck, topic="/fmu/out/vehicle_command_ack", callback = self.on_vehicle_ack, qos_profile = PX4_SUB_QOS)
-        self.vehicle_status_subscriber = self.create_subscription(msg_type=VehicleStatus, topic='/fmu/out/vehicle_status_v1', callback = self.on_vehicle_status, qos_profile = PX4_SUB_QOS)
+        self.vehicle_ack_subscriber = self.create_subscription(msg_type=VehicleCommandAck, topic=TOPIC_VEHICLE_COMMAND_ACK, callback = self.on_vehicle_ack, qos_profile = PX4_SUB_QOS)
+        self.vehicle_status_subscriber = self.create_subscription(msg_type=VehicleStatus, topic=TOPIC_VEHICLE_STATUS, callback = self.on_vehicle_status, qos_profile = PX4_SUB_QOS)
         self.drone_command_subscriber = self.create_subscription(msg_type=DroneCommand, topic='/drone_command', callback = self.on_drone_command, qos_profile = 10)
         
         self.drone_position_subscriber = self.create_subscription(msg_type = VehicleLocalPosition, 
-                                                                        topic = "/fmu/out/vehicle_local_position_v1",
+                                                                        topic = TOPIC_VEHICLE_LOCAL_POSITION,
                                                                         callback = self.on_drone_position,
                                                                         qos_profile = PX4_SUB_QOS,
                                                                         )
