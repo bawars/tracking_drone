@@ -32,16 +32,7 @@ from px4_adapter.domain.setpoints import(
 )
 
 from px4_adapter.px4.protocol import (
-                        PX4_BASE_MODE_CUSTOM,
-                        PX4_MAIN_MODE_OFFBOARD, 
-                        ARM, 
-                        TARGET_SYSTEM_ID,
-                        SOURCE_SYSTEM_ID,
-                        MAV_COMP_ID_AUTOPILOT,
-                        SOURCE_COMPONENT_ID,
                         PX4_SUB_QOS,
-                        CMD_SET_MODE,
-                        CMD_ARM_DISARM,
                         TOPIC_OFFBOARD_CONTROL_MODE,
                         TOPIC_TRAJECTORY_SETPOINT,
                         TOPIC_VEHICLE_COMMAND,
@@ -50,7 +41,12 @@ from px4_adapter.px4.protocol import (
                         TOPIC_VEHICLE_LOCAL_POSITION,
                         )
 
-
+from px4_adapter.px4.messages import (
+    build_command,
+    is_addressed_to_us,
+    is_answer_to,
+    ack_outcome,
+)
 
 
 
@@ -120,8 +116,6 @@ class OffboardControl(Node):
             self.HEARTBEAT_PERIOD_S,
             self.send_position_cmd,
         )
-
-        self.pending_command: int | None = None
 
         self.preflight_checks_pass: bool = False
 
@@ -223,86 +217,43 @@ class OffboardControl(Node):
         # log any eventual state changes
         self._log_state_change(previous_state, self.flight_sequence.current_state)
 
-        if self.flight_sequence.current_state == FlightState.FAILED:
-            self.pending_command = None
 
         if action is not None:
             self.execute_flight_action(action)
 
 
     def execute_flight_action(self, action: FlightAction) -> None:
-        """Convert logic-layer action into PX4 command."""
+        """Send a flight-sequence request to PX4"""
+        msg = build_command(action, self.get_px4_timestamp_us())
+        self.vehicle_command_publisher.publish(msg)
+        self.get_logger().info(f"Sent {action.name} to PX4")
 
-        if action == FlightAction.REQUEST_OFFBOARD:
-            self.pending_command = CMD_SET_MODE
-
-            self.publish_vehicle_cmd(
-                CMD_SET_MODE,
-                param1=PX4_BASE_MODE_CUSTOM,
-                param2=PX4_MAIN_MODE_OFFBOARD,
-            )
-
-            self.get_logger().info("Request for OFFBOARD mode sent")
-
-        elif action == FlightAction.REQUEST_ARM:
-            self.pending_command = CMD_ARM_DISARM
-            self.publish_vehicle_cmd(CMD_ARM_DISARM, param1=ARM)
-
-            self.get_logger().info("Request to ARM sent")
-
-        elif action == FlightAction.REQUEST_LAND:
-            self.pending_command = VehicleCommand.VEHICLE_CMD_NAV_LAND
-            self.publish_vehicle_cmd(VehicleCommand.VEHICLE_CMD_NAV_LAND)
-
-            self.get_logger().info("Request to LAND sent")
-
-
-    def interpret_ack_result(self, result: int) -> AckOutcome:
-        """Convert PX4 acknowledgement result into logical output."""
-
-        if result == VehicleCommandAck.VEHICLE_CMD_RESULT_ACCEPTED:
-            return AckOutcome.ACCEPTED
-
-        if result == VehicleCommandAck.VEHICLE_CMD_RESULT_IN_PROGRESS:
-            return AckOutcome.IN_PROGRESS
-
-        if result == VehicleCommandAck.VEHICLE_CMD_RESULT_TEMPORARILY_REJECTED:
-            return AckOutcome.RETRYABLE_FAILURE
-
-        self.get_logger().error(f"PX4 command failed with acknowledgement result: {result}")
-
-        return AckOutcome.TERMINAL_FAILURE
 
 
     def on_vehicle_ack(self, msg: VehicleCommandAck) -> None:
-        """Pass PX4 acknowledgacksements into the flight state machine."""
+        """Pass PX4's answers into the flight sequence"""
 
         self.get_logger().info(f"ACK: command={msg.command}, result={msg.result}")
 
-        if msg.target_system != SOURCE_SYSTEM_ID or msg.target_component != SOURCE_COMPONENT_ID:
+        if not is_addressed_to_us(msg):
             self.get_logger().warning("Ignoring acknowledgement addressed to another source")
             return
 
-        if self.pending_command is None or msg.command != self.pending_command:
+        if not is_answer_to(msg, self.flight_sequence.awaited_action):
             self.get_logger().warning(f"Ignoring unexpected acknowledgement for command {msg.command}")
             return
 
-        outcome = self.interpret_ack_result(msg.result)
+        outcome = ack_outcome(msg.result)
+        if outcome == AckOutcome.TERMINAL_FAILURE:
+            self.get_logger().error(f"PX4 rejected command {msg.command} with result {msg.result}")
 
         previous_state = self.flight_sequence.current_state
-        
         action = self.flight_sequence.on_ack(outcome)
-
-
-        new_state = self.flight_sequence.current_state
-
-        if outcome == AckOutcome.ACCEPTED or new_state == FlightState.FAILED:
-            self.pending_command = None
-
-        self._log_state_change(previous_state, new_state)
+        self._log_state_change(previous_state, self.flight_sequence.current_state)
 
         if action is not None:
             self.execute_flight_action(action)
+
 
 
 
@@ -317,43 +268,6 @@ class OffboardControl(Node):
             self.get_logger().info(message)
 
 
-
-    def publish_vehicle_cmd(self,
-                            command: int,
-                            *,
-                            param1: float = 0.0,
-                            param2: float = 0.0,
-                            param3: float = 0.0,
-                            param4: float = 0.0,
-                            param5: float = 0.0,
-                            param6: float = 0.0,
-                            param7: float = 0.0,
-                            ):
-
-
-        timestamp_us = self.get_px4_timestamp_us()
-
-        msg = VehicleCommand()
-
-        msg.timestamp = timestamp_us
-        msg.command = command
-       
-        msg.param1 = param1
-        msg.param2 = param2
-        msg.param3 = param3
-        msg.param4 = param4
-        msg.param5 = param5
-        msg.param6 = param6
-        msg.param7 = param7
-
-        msg.target_system = TARGET_SYSTEM_ID
-        msg.target_component = MAV_COMP_ID_AUTOPILOT
-        msg.source_system = SOURCE_SYSTEM_ID
-        msg.source_component = SOURCE_COMPONENT_ID
-
-        msg.from_external = True    # command comes from offboard/external source
-
-        self.vehicle_command_publisher.publish(msg)
 
 
 ### NOTE:  PLAN TO EXTRACT HELPERS / SOME METHODS INTO PKG LEVEL HELPER FILE #################################3
