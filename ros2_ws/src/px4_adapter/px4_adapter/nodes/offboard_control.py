@@ -281,16 +281,9 @@ class OffboardControl(Node):
         outcome = self.interpret_ack_result(msg.result)
 
         previous_state = self.flight_sequence.current_state
-        action = None
+        
+        action = self.flight_sequence.on_ack(outcome)
 
-        if msg.command == CMD_SET_MODE:
-            action = self.flight_sequence.on_offboard_ack(outcome=outcome)
-
-        elif msg.command == CMD_ARM_DISARM:
-            action = self.flight_sequence.on_arm_ack(outcome=outcome)
-
-        elif msg.command == VehicleCommand.VEHICLE_CMD_NAV_LAND:
-            action = self.flight_sequence.on_land_ack(outcome=outcome)
 
         new_state = self.flight_sequence.current_state
 

@@ -44,6 +44,33 @@ class FlightSequenceConfig:
     auto_land: bool = False
 
 
+@dataclass(frozen=True)
+class _AwaitingStep:
+
+    request: FlightAction   # what we ask PX4 for
+    on_accept: FlightState  # what follows after PX4 accepts request
+    follow_up: FlightAction | None  # follow up, if anything
+
+
+_AWAITING_STEPS = {
+    FlightState.AWAITING_OFFBOARD_ACK: _AwaitingStep(
+        request=FlightAction.REQUEST_OFFBOARD,
+        on_accept=FlightState.AWAITING_ARM_ACK,
+        follow_up=FlightAction.REQUEST_ARM,
+    ),
+
+    FlightState.AWAITING_ARM_ACK: _AwaitingStep(
+        request=FlightAction.REQUEST_ARM,
+        on_accept=FlightState.OFFBOARD_ACTIVE,
+        follow_up=None,
+    ),
+
+    FlightState.AWAITING_LAND_ACK: _AwaitingStep(
+        request=FlightAction.REQUEST_LAND,
+        on_accept=FlightState.LANDING,
+        follow_up=None,
+    ),
+}
 
 
 class FlightSequence:
@@ -66,6 +93,44 @@ class FlightSequence:
         self.ack_elapsed = 0.0
         self.retry_count = 0
 
+
+    def _enter(self, state: FlightState) -> None:
+        """Move to a new state with a fresh ack timer and retry count"""
+        self.current_state = state
+        self.ack_elapsed = 0.0
+        self.retry_count = 0
+
+    
+    @property
+    def awaited_action(self) -> FlightAction | None:
+        """The request we are waiting for PX4 to anser (or None if not waiting)"""
+        
+        step = _AWAITING_STEPS.get(self.current_state)
+        return step.request if step else None
+
+
+
+    def on_ack(self, outcome: AckOutcome) -> FlightAction | None:
+        """Handle PX4's answer to whichever request we're currently waiting on."""
+        
+        step = _AWAITING_STEPS.get(self.current_state)
+        
+        if step is None:
+            return None                       # not waiting for anything: ignore
+
+        if outcome == AckOutcome.ACCEPTED:
+            self._enter(step.on_accept)
+            return step.follow_up
+
+        if outcome in (AckOutcome.IN_PROGRESS, AckOutcome.RETRYABLE_FAILURE):
+            self.ack_elapsed = 0.0            # keep waiting; the timer handles retries
+            return None
+
+        self.current_state = FlightState.FAILED
+        return None
+
+
+
     def continue_stream_setpoint(self) -> bool:
         """Return True while position setpoints should continue streaming."""
         return self.current_state not in (
@@ -84,9 +149,7 @@ class FlightSequence:
             self.offboarding_elapsed += dt_seconds
 
             if self.offboarding_elapsed >= self.config.stream_before_offboard_s:
-                self.current_state = FlightState.AWAITING_OFFBOARD_ACK
-                self.ack_elapsed = 0.0
-                self.retry_count = 0
+                self._enter(FlightState.AWAITING_OFFBOARD_ACK)
                 return FlightAction.REQUEST_OFFBOARD
 
         elif self.current_state == FlightState.OFFBOARD_ACTIVE:
@@ -123,9 +186,7 @@ class FlightSequence:
         self.landing_elapsed += dt_seconds
 
         if self.landing_elapsed >= self.config.hover_before_auto_land_s:
-            self.current_state = FlightState.AWAITING_LAND_ACK
-            self.ack_elapsed = 0.0
-            self.retry_count = 0
+            self._enter(FlightState.AWAITING_LAND_ACK)
             return FlightAction.REQUEST_LAND
 
         return None
@@ -140,82 +201,4 @@ class FlightSequence:
         self.retry_count += 1
         self.ack_elapsed = 0.0
 
-        if self.current_state == FlightState.AWAITING_OFFBOARD_ACK:
-            return FlightAction.REQUEST_OFFBOARD
-
-        if self.current_state == FlightState.AWAITING_ARM_ACK:
-            return FlightAction.REQUEST_ARM
-
-        if self.current_state == FlightState.AWAITING_LAND_ACK:
-            return FlightAction.REQUEST_LAND
-
-        return None
-
-    def on_offboard_ack(self, *, outcome: AckOutcome) -> FlightAction | None:
-        """Handle acknowledgement of an offboard-mode request."""
-
-        if self.current_state != FlightState.AWAITING_OFFBOARD_ACK:
-            return None
-
-        if outcome == AckOutcome.ACCEPTED:
-            self.current_state = FlightState.AWAITING_ARM_ACK
-            self.ack_elapsed = 0.0
-            self.retry_count = 0
-            return FlightAction.REQUEST_ARM
-
-        if outcome == AckOutcome.IN_PROGRESS:
-            self.ack_elapsed = 0.0
-            return None
-
-        if outcome == AckOutcome.RETRYABLE_FAILURE:
-            self.ack_elapsed = 0.0
-            return None
-
-        self.current_state = FlightState.FAILED
-        return None
-
-    def on_arm_ack(self, *, outcome: AckOutcome) -> FlightAction | None:
-        """Handle acknowledgement of an arming request."""
-
-        if self.current_state != FlightState.AWAITING_ARM_ACK:
-            return None
-
-        if outcome == AckOutcome.ACCEPTED:
-            self.current_state = FlightState.OFFBOARD_ACTIVE
-            self.ack_elapsed = 0.0
-            self.retry_count = 0
-            return None
-
-        if outcome == AckOutcome.IN_PROGRESS:
-            self.ack_elapsed = 0.0
-            return None
-
-        if outcome == AckOutcome.RETRYABLE_FAILURE:
-            self.ack_elapsed = 0.0
-            return None
-
-        self.current_state = FlightState.FAILED
-        return None
-
-    def on_land_ack(self, *, outcome: AckOutcome) -> FlightAction | None:
-        """Handle acknowledgement of a landing request."""
-
-        if self.current_state != FlightState.AWAITING_LAND_ACK:
-            return None
-
-        if outcome == AckOutcome.ACCEPTED:
-            self.current_state = FlightState.LANDING
-            self.ack_elapsed = 0.0
-            self.retry_count = 0
-            return None
-
-        if outcome == AckOutcome.IN_PROGRESS:
-            self.ack_elapsed = 0.0
-            return None
-
-        if outcome == AckOutcome.RETRYABLE_FAILURE:
-            self.ack_elapsed = 0.0
-            return None
-
-        self.current_state = FlightState.FAILED
-        return None
+        return self.awaited_action
