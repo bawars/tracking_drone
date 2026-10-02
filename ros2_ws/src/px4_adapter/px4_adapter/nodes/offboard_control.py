@@ -20,17 +20,14 @@ from px4_adapter.domain.flight_sequence import (
     AckOutcome,
     FlightSequenceConfig,
 )
-from px4_adapter.domain.frames import (
-    enu_to_ned, 
-    yaw_enu_to_ned, 
-    yaw_rate_enu_to_ned
-)
 
 from px4_adapter.domain.setpoints import(
     SetpointConfig,
     SettleTolerance,
     is_at_setpoint,
-    Setpoint,
+    SetpointManager,
+    SetpointCommand,
+    YawMode,
 )
 
 from px4_adapter.px4.protocol import (
@@ -55,6 +52,13 @@ from px4_adapter.px4.messages import (
 )
 
 
+# DroneCommand's yaw-mode numbers -> our YawMode
+_YAW_MODES = {
+    DroneCommand.YAW_MODE_IGNORE: YawMode.IGNORE,
+    DroneCommand.YAW_MODE_ANGLE: YawMode.ANGLE,
+    DroneCommand.YAW_MODE_RATE: YawMode.RATE,
+}
+
 
 
 class OffboardControl(Node):
@@ -70,9 +74,8 @@ class OffboardControl(Node):
         super().__init__('offboard_control')    # node name
         self.get_logger().info('Offboard Control process initiated')
 
-        self.setpoint_config = SetpointConfig()
+        self.setpoints = SetpointManager(SetpointConfig())
         self.settle_tolerance = SettleTolerance()
-        self.latest_commanded_position_ned = self.setpoint_config.initial_position_ned
 
         # parameters
         self.declare_parameter('auto_land', False)
@@ -86,14 +89,6 @@ class OffboardControl(Node):
         self.latest_local_position: LocalPositionNed | None = None
 
 
-##########################################################
-        self.active_yaw_mode: int = DroneCommand.YAW_MODE_IGNORE
-
-        self.yaw_rate_radps_ned = None
-        self.yaw_rate_arrival_time = None
-
-        self.yaw_rad_ned = None
-##########################################################
 
         self.has_received_vehicle_status = False
 
@@ -136,14 +131,6 @@ class OffboardControl(Node):
         self.preflight_checks_pass = msg.pre_flight_checks_pass
 
 
-    def _current_setpoint(self) -> Setpoint:
-        """The latest target, from the commands received so far."""
-        if self.active_yaw_mode == DroneCommand.YAW_MODE_ANGLE:
-            return Setpoint(self.latest_commanded_position_ned, yaw_rad=self.yaw_rad_ned)
-        if self.active_yaw_mode == DroneCommand.YAW_MODE_RATE:
-            return Setpoint(self.latest_commanded_position_ned, yaw_rate_radps=self.yaw_rate_radps_ned)
-        return Setpoint(self.latest_commanded_position_ned)
-
 
     def send_position_cmd(self):
         """timer callback connnecting ROS output to flight logic"""
@@ -168,19 +155,15 @@ class OffboardControl(Node):
                 return
 
 
-        if self.yaw_rate_arrival_time is not None:
-            elapsed_yaw_rate_cmd_sec = (current_time - self.yaw_rate_arrival_time).nanoseconds / 1e9
-            if elapsed_yaw_rate_cmd_sec > self.setpoint_config.yaw_rate_timeout_s:
-                self.active_yaw_mode = DroneCommand.YAW_MODE_IGNORE
-                self._clear_cached_yaw_rate()
-
+        setpoint = self.setpoints.tick(now_s=current_time.nanoseconds / 1e9)
 
         if self.flight_sequence.continue_stream_setpoint():
             timestamp_us = self.get_px4_timestamp_us()
             self.offboard_mode_publisher.publish(build_heartbeat(timestamp_us))
             self.trajectory_setpoint_publisher.publish(
-                build_trajectory_setpoint(self._current_setpoint(), timestamp_us)
+                build_trajectory_setpoint(setpoint, timestamp_us)
             )
+
 
 
         at_setpoint = self._is_at_setpoint()
@@ -268,70 +251,34 @@ class OffboardControl(Node):
         return is_at_setpoint(
             position = reading.position,
             velocity = reading.velocity,
-            target = self.latest_commanded_position_ned,
+            target = self.setpoints.current.position,
             tolerance = self.settle_tolerance
         )
 
 
-
-
-    ################################## DRONE COMMAND SUB METHOD ###################################
-    
-
-
     def on_drone_command(self, msg: DroneCommand) -> None:
-        """callback method for drone command subscriber"""
-        
+        """Pass a controller command on to the setpoint manager."""
         if not self.flight_sequence.accepts_commands():
             return
 
-        if msg.use_position is True:
-            p = msg.position_cmd
-            self.latest_commanded_position_ned = enu_to_ned((p.x, p.y, p.z))
-
-
-
-        if msg.yaw_mode == msg.YAW_MODE_IGNORE:
-            self.active_yaw_mode = msg.YAW_MODE_IGNORE
-            self._clear_cached_yaw_rate()
-
-
-
-        elif msg.yaw_mode == msg.YAW_MODE_RATE:
-            self.active_yaw_mode = msg.YAW_MODE_RATE
-            self.yaw_rate_arrival_time = self.get_clock().now()
-            self.yaw_rate_radps_ned = yaw_rate_enu_to_ned(msg.yaw_rate_radps_enu)
-
-
-        elif msg.yaw_mode == msg.YAW_MODE_ANGLE:
-            self.active_yaw_mode = msg.YAW_MODE_ANGLE
-            self.yaw_rad_ned = yaw_enu_to_ned(msg.yaw_rad_enu)
-
-
-        else:
+        yaw_mode = _YAW_MODES.get(msg.yaw_mode)
+        if yaw_mode is None:
             self.get_logger().warning(f"Could not recognize valid yaw command mode: {msg.yaw_mode}")
-            self.active_yaw_mode = DroneCommand.YAW_MODE_IGNORE
-            self._clear_cached_yaw_rate()
+            yaw_mode = YawMode.IGNORE
 
+        if msg.use_position:
+            p = msg.position_cmd
+            position_enu = (p.x, p.y, p.z)
+        else:
+            position_enu = None
 
-
-
-
-
-    def _clear_cached_yaw_rate(self) -> None:
-        self.yaw_rate_radps_ned = None
-        self.yaw_rate_arrival_time = None
-
-
-
-
-################################## DRONE state SUB METHOD ###################################
-
-
-
-
-
-
+        command = SetpointCommand(
+            position_enu=position_enu,
+            yaw_mode=yaw_mode,
+            yaw_rad_enu=msg.yaw_rad_enu,
+            yaw_rate_radps_enu=msg.yaw_rate_radps_enu,
+        )
+        self.setpoints.apply(command, now_s=self.get_clock().now().nanoseconds / 1e9)
 
 
 
