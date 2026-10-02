@@ -106,9 +106,17 @@ class DroneStatePublisher(Node):
 
         if (self.latest_quat_flu_to_enu is None 
             or self.latest_quat_flu_to_enu_timestamp_us is None):
+            self.get_logger().warning("No attitude from PX4 yet; not publishing drone state",
+                                      throttle_duration_sec=2.0)
             return
 
-        if abs(msg.timestamp_sample - self.latest_quat_flu_to_enu_timestamp_us) > MAX_SAMPLE_DIFF_US:
+        sample_gap_us = abs(msg.timestamp_sample - self.latest_quat_flu_to_enu_timestamp_us)
+        if sample_gap_us > MAX_SAMPLE_DIFF_US:
+            self.get_logger().warning(
+                f"Position and attitude samples {sample_gap_us / 1000:.0f} ms apart "
+                f"(max {MAX_SAMPLE_DIFF_US / 1000:.0f} ms); dropping this sample",
+                throttle_duration_sec=2.0,
+            )
             return
 
             
