@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from enum import Enum, auto
 import math
-
+from px4_adapter.domain.validation import require_positive
 from px4_adapter.domain.frames import enu_to_ned, yaw_enu_to_ned, yaw_rate_enu_to_ned
 
 @dataclass(frozen=True)
@@ -11,6 +11,10 @@ class SetpointConfig:
     takeoff_height_m: float = 1.7
     yaw_rate_timeout_s: float = 0.3    # stop turning if no new turn commands come within this time
 
+    def __post_init__(self) -> None:
+        require_positive("takeoff_height_m", self.takeoff_height_m)
+        require_positive("yaw_rate_timeout_s", self.yaw_rate_timeout_s)
+
 
 @dataclass(frozen=True)
 class SettleTolerance:
@@ -18,6 +22,9 @@ class SettleTolerance:
     position_m: float = 0.15
     speed_mps: float = 0.10
 
+    def __post_init__(self) -> None:
+        require_positive("position_m", self.position_m)
+        require_positive("speed_mps", self.speed_mps)
 
 @dataclass(frozen=True)
 class Setpoint:

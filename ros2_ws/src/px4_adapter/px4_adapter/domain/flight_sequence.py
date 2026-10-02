@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from enum import Enum, auto
+from px4_adapter.domain.validation import require_non_negative, require_positive
 
 
 
@@ -43,6 +44,14 @@ class FlightSequenceConfig:
     ack_timeout_s: float = 2.0              # wait this long for PX4's answer before retrying
     max_retries: int = 2                    # retries per request before giving up (FAILED)
     auto_land: bool = False
+
+
+    def __post_init__(self) -> None:
+        require_positive("stream_before_offboard_s", self.stream_before_offboard_s)
+        require_non_negative("hover_settle_s", self.hover_settle_s)
+        require_non_negative("hover_before_auto_land_s", self.hover_before_auto_land_s)
+        require_positive("ack_timeout_s", self.ack_timeout_s)
+        require_non_negative("max_retries", self.max_retries)
 
 
 @dataclass(frozen=True)

@@ -9,6 +9,7 @@ from typing import TypeVar
 
 from rclpy.node import Node
 
+#placeholder (return type will be whichever config class is passed in below)
 ConfigT = TypeVar("ConfigT")
 
 
