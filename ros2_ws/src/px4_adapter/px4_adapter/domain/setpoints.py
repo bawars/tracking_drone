@@ -1,6 +1,8 @@
 from dataclasses import dataclass
+from enum import Enum, auto
 import math
 
+from px4_adapter.domain.frames import enu_to_ned, yaw_enu_to_ned, yaw_rate_enu_to_ned
 
 @dataclass(frozen=True)
 class SetpointConfig:
@@ -27,6 +29,20 @@ class Setpoint:
     yaw_rate_radps: float | None = None
     
 
+class YawMode(Enum):
+    IGNORE = auto() # don't control the heading
+    ANGLE = auto() # face a fixed direction (i.e. angle cmd)
+    RATE = auto()   # turn at a fixed speed
+
+
+@dataclass(frozen=True)
+class SetpointCommand:
+    """One command incoming from the controller, in ENU."""
+    position_enu: tuple[float, float, float] | None # None means "keep flying to the current target"
+    yaw_mode: YawMode
+    yaw_rad_enu: float = 0.0
+    yaw_rate_radps_enu: float = 0.0
+
 
 def is_at_setpoint(*,
     position: tuple[float, float, float],
@@ -39,3 +55,59 @@ def is_at_setpoint(*,
     position_error = math.dist(position, target)
     speed = math.hypot(*velocity)
     return position_error < tolerance.position_m and speed < tolerance.speed_mps
+
+
+class SetpointManager:
+    """Remembers where to fly and which way to face.
+    Times are seconds and all the same clock"""
+
+    def __init__(self, config: SetpointConfig):
+        self._config = config
+        self._setpoint = Setpoint(position = config.initial_position_ned)
+        self._rate_received_s: float | None = None # only set while turning at a rate
+
+    @property
+    def current(self) -> Setpoint:
+        return self._setpoint
+
+    def apply(self, command: SetpointCommand, now_s: float) -> None:
+        """Replaces current target with new incoming command."""
+
+        if command.position_enu is None:
+            position = self._setpoint.position
+        else:
+            position = enu_to_ned(command.position_enu)
+
+        
+        self._rate_received_s = None    # new command ends earlier turn command
+
+        if command.yaw_mode == YawMode.ANGLE:
+            self._setpoint = Setpoint(
+                                    position=position,
+                                    yaw_rad = yaw_enu_to_ned(command.yaw_rad_enu),
+                                    )
+
+        elif command.yaw_mode == YawMode.RATE:
+            self._setpoint = Setpoint(
+                position=position,
+                yaw_rate_radps = yaw_rate_enu_to_ned(command.yaw_rate_radps_enu),
+            )
+            self._rate_received_s = now_s
+
+        else:
+            self._setpoint = Setpoint(position=position)
+
+    
+    def tick(self, now_s: float) -> Setpoint:
+        """Called every timer cycle: stop turning if turn command is too old"""
+
+        if self._rate_received_s is not None:
+            age_s = now_s - self._rate_received_s
+
+            if age_s > self._config.yaw_rate_timeout_s or age_s < 0:
+                self._setpoint = Setpoint(position = self._setpoint.position)
+                self._rate_received_s = None
+    
+        return self._setpoint
+
+
