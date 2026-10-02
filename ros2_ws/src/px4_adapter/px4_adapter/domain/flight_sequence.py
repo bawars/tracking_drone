@@ -5,6 +5,7 @@ from enum import Enum, auto
 
 
 class FlightState(Enum):
+    AWAITING_PREFLIGHT = auto()
     STARTING = auto()
     AWAITING_OFFBOARD_ACK = auto()
     AWAITING_ARM_ACK = auto()
@@ -82,7 +83,7 @@ class FlightSequence:
         config: FlightSequenceConfig = FlightSequenceConfig()
     ) -> None:
 
-        self.current_state = FlightState.STARTING
+        self.current_state = FlightState.AWAITING_PREFLIGHT
         self.config = config
 
         # counters
@@ -139,6 +140,7 @@ class FlightSequence:
         ~0.5 s and runs its own offboard-loss failsafe (set by a PX4 parameter).
         """
         return self.current_state not in (
+            FlightState.AWAITING_PREFLIGHT,
             FlightState.LANDING,
             FlightState.FAILED,
         )
@@ -148,19 +150,33 @@ class FlightSequence:
         """True once takeoff has settled: the drone is ready to take commands"""
         return self.current_state == FlightState.HOVERING
         
+
     def on_timer_advancement(
         self,
+        *,
         dt_seconds: float,
-        at_setpoint: bool = False,
+        preflight_ok: bool,
+        at_setpoint: bool,
     ) -> FlightAction | None:
         """Advance timer-dependent flight logic."""
 
-        if self.current_state == FlightState.STARTING:
+        if self.current_state == FlightState.AWAITING_PREFLIGHT:
+            if preflight_ok:
+                self.offboarding_elapsed = 0.0          # warm-up always starts from zero
+                self._enter(FlightState.STARTING)
+
+        elif self.current_state == FlightState.STARTING:
+            if not preflight_ok:
+                self._enter(FlightState.AWAITING_PREFLIGHT)
+                return None
+
             self.offboarding_elapsed += dt_seconds
+
 
             if self.offboarding_elapsed >= self.config.stream_before_offboard_s:
                 self._enter(FlightState.AWAITING_OFFBOARD_ACK)
                 return FlightAction.REQUEST_OFFBOARD
+
 
         elif self.current_state == FlightState.OFFBOARD_ACTIVE:
             if at_setpoint:

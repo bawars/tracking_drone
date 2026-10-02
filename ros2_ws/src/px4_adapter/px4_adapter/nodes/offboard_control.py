@@ -91,7 +91,6 @@ class OffboardControl(Node):
 
 
 
-        self.has_received_vehicle_status = False
 
         # publishers
         self.offboard_mode_publisher = self.create_publisher(OffboardControlMode, TOPIC_OFFBOARD_CONTROL_MODE, 10)
@@ -127,8 +126,7 @@ class OffboardControl(Node):
 
 
     def on_vehicle_status(self, msg: VehicleStatus) -> None:
-        """callback to confirm px4 communication ahead of changing flightstate"""
-        self.has_received_vehicle_status = True
+        """Remember whether PX4's preflight checks pass"""
         self.preflight_checks_pass = msg.pre_flight_checks_pass
 
 
@@ -146,16 +144,6 @@ class OffboardControl(Node):
         readiness_msg.ready_for_commands = self.flight_sequence.accepts_commands()
         self.drone_readiness_publisher.publish(readiness_msg)
 
-    
-        if self.flight_sequence.current_state == FlightState.STARTING:
-
-            if not (
-                self.has_received_vehicle_status
-                and self.preflight_checks_pass
-            ):
-                return
-
-
         setpoint = self.setpoints.tick(now_s=current_time.nanoseconds / 1e9)
 
         if self.flight_sequence.continue_stream_setpoint():
@@ -172,9 +160,11 @@ class OffboardControl(Node):
         previous_state = self.flight_sequence.current_state
 
         action = self.flight_sequence.on_timer_advancement(
-            dt_seconds=elapsed_since_callback,
+            dt_seconds = elapsed_since_callback,
+            preflight_ok = self.preflight_checks_pass,
             at_setpoint = at_setpoint,
         )
+
         # log any eventual state changes
         self._log_state_change(previous_state, self.flight_sequence.current_state)
 
