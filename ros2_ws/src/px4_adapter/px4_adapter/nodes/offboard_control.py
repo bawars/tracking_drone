@@ -1,6 +1,5 @@
 import rclpy
 from rclpy.node import Node
-import math
 
 
 from px4_msgs.msg import (OffboardControlMode, 
@@ -29,6 +28,7 @@ from px4_adapter.domain.frames import (
 from px4_adapter.domain.setpoints import(
     SetpointConfig,
     SettleTolerance,
+    is_at_setpoint,
 )
 
 from px4_adapter.px4.protocol import (
@@ -290,15 +290,12 @@ class OffboardControl(Node):
         if reading is None:
             return False
 
-        position_error = math.dist(reading.position, self.latest_commanded_position_ned)
-        speed = math.hypot(*reading.velocity)
-
-        if position_error < self.settle_tolerance.position_m and speed < self.settle_tolerance.speed_mps:
-            return True
-
-        else:
-            return False
-        
+        return is_at_setpoint(
+            position = reading.position,
+            velocity = reading.velocity,
+            target = self.latest_commanded_position_ned,
+            tolerance = self.settle_tolerance
+        )
 
 
 

@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+import math
+
 
 @dataclass(frozen=True)
 class SetpointConfig:
@@ -14,3 +16,16 @@ class SettleTolerance:
     """How close and how still the drone must be to count as 'at the setpoint'."""
     position_m: float = 0.15
     speed_mps: float = 0.10
+
+
+def is_at_setpoint(*,
+    position: tuple[float, float, float],
+    velocity: tuple[float, float, float],
+    target: tuple[float, float, float],
+    tolerance: SettleTolerance,
+) -> bool:
+
+    """True when the drone is close to the target and almost still."""
+    position_error = math.dist(position, target)
+    speed = math.hypot(*velocity)
+    return position_error < tolerance.position_m and speed < tolerance.speed_mps
