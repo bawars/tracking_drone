@@ -31,6 +31,8 @@ class AckOutcome(Enum):
 
 
 
+# Longest time step one timer tick may count (3 normal ticks).
+MAX_TICK_DT_S = 0.3
 
 
 
@@ -168,6 +170,8 @@ class FlightSequence:
         at_setpoint: bool,
     ) -> FlightAction | None:
         """Advance timer-dependent flight logic."""
+
+        dt_seconds = min(max(dt_seconds, 0.0), MAX_TICK_DT_S)   # bounded in both directions
 
         if self.current_state == FlightState.AWAITING_PREFLIGHT:
             if preflight_ok:
