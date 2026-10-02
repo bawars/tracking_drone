@@ -51,6 +51,7 @@ from px4_adapter.px4.messages import (
     build_trajectory_setpoint,
 )
 
+from px4_adapter.domain.frames import FRAME_ID_MAP
 
 # DroneCommand's yaw-mode numbers -> our YawMode
 _YAW_MODES = {
@@ -261,6 +262,14 @@ class OffboardControl(Node):
         if not self.flight_sequence.accepts_commands():
             return
 
+
+        if msg.header.frame_id != FRAME_ID_MAP:
+            self.get_logger().warning(
+                f"Ignoring command in frame '{msg.header.frame_id}', expected '{FRAME_ID_MAP}'",
+                throttle_duration_sec=2.0,
+            )
+            return
+
         yaw_mode = _YAW_MODES.get(msg.yaw_mode)
         if yaw_mode is None:
             self.get_logger().warning(f"Could not recognize valid yaw command mode: {msg.yaw_mode}")
@@ -278,8 +287,9 @@ class OffboardControl(Node):
             yaw_rad_enu=msg.yaw_rad_enu,
             yaw_rate_radps_enu=msg.yaw_rate_radps_enu,
         )
-        self.setpoints.apply(command, now_s=self.get_clock().now().nanoseconds / 1e9)
-
+        accepted = self.setpoints.apply(command, now_s=self.get_clock().now().nanoseconds / 1e9)
+        if not accepted:
+            self.get_logger().warning("Ignoring command with NaN or infinite values", throttle_duration_sec=2.0)
 
 
 

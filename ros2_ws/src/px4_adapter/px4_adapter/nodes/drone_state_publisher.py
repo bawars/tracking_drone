@@ -4,7 +4,13 @@ from rclpy.node import Node
 
 from px4_msgs.msg import VehicleLocalPosition, VehicleAttitude
 from px4_adapter.px4.protocol import PX4_SUB_QOS, TOPIC_VEHICLE_LOCAL_POSITION, TOPIC_VEHICLE_ATTITUDE
-from px4_adapter.domain.frames import ned_to_enu, attitude_frd_ned_to_flu_enu
+from px4_adapter.domain.frames import (
+    ned_to_enu, 
+    attitude_frd_ned_to_flu_enu, 
+    FRAME_ID_MAP,
+    FRAME_ID_BASE_LINK,
+    FRAME_ID_GROUND,
+)
 from px4_adapter.px4.messages import read_local_position, read_attitude_xyzw, px4_time_to_ros
 
 from drone_interfaces.msg import DroneState
@@ -14,12 +20,7 @@ from tf2_ros import TransformBroadcaster, StaticTransformBroadcaster
 
 
 MAX_SAMPLE_DIFF_US = 50_000   # max gap between position and attitude samples (50 ms)
-FRAME_ID_MAP = "map"
-FRAME_ID_BASE_LINK = "base_link"
-FRAME_ID_GROUND = "ground"
-
  
-
 
 
 class DroneStatePublisher(Node):

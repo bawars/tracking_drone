@@ -15,6 +15,10 @@ from scipy.spatial.transform import Rotation
 import math
 
 
+FRAME_ID_MAP = 'map'    # ENU world frame (our frame, not PX4 which is NED)
+FRAME_ID_BASE_LINK = "base_link"  # the drone's body
+FRAME_ID_GROUND = "ground"        # ground level under the map origin
+
 FLU_TO_FRD = Rotation.from_euler("x", 180, degrees=True)
 NED_TO_ENU = Rotation.from_matrix([
     [0, 1, 0],

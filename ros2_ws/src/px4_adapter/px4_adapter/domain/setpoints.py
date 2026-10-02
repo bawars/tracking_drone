@@ -43,6 +43,19 @@ class SetpointCommand:
     yaw_rad_enu: float = 0.0
     yaw_rate_radps_enu: float = 0.0
 
+    def is_finite(self) -> bool:
+        """Check if numbers commanded by controller are valid (Nan/inf.)"""
+        numbers = []
+        if self.position_enu is not None:
+            numbers.extend(self.position_enu)
+
+        if self.yaw_mode == YawMode.ANGLE:
+            numbers.append(self.yaw_rad_enu)
+        elif self.yaw_mode == YawMode.RATE:
+            numbers.append(self.yaw_rate_radps_enu)
+
+        return all(math.isfinite(n) for n in numbers)
+
 
 def is_at_setpoint(*,
     position: tuple[float, float, float],
@@ -70,8 +83,12 @@ class SetpointManager:
     def current(self) -> Setpoint:
         return self._setpoint
 
-    def apply(self, command: SetpointCommand, now_s: float) -> None:
-        """Replaces current target with new incoming command."""
+    def apply(self, command: SetpointCommand, now_s: float) -> bool:
+        """Replaces current target with new incoming command.
+        Returns false and changes nothing if command is NaN of infinite"""
+
+        if not command.is_finite():
+            return False
 
         if command.position_enu is None:
             position = self._setpoint.position
@@ -96,6 +113,8 @@ class SetpointManager:
 
         else:
             self._setpoint = Setpoint(position=position)
+
+        return True
 
     
     def tick(self, now_s: float) -> Setpoint:
