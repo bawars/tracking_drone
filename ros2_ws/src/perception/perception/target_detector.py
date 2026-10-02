@@ -159,12 +159,15 @@ class TargetDetector(Node):
             upper_hsv = self._ub_hsv,
         )
         
+        # save last valid detection time (target fully in frame)
         if detection is not None:
             self.last_detection_time_s = img_time_s 
         
+        # initiate msg to stream if target is locked onto or not
         lock_msg = TargetLock()
         lock_msg.header = image_msg.header
         
+        # stamp if target is locked onto or not (True or False)
         lock_msg.target_locked = is_target_locked(current_time_s = img_time_s, 
                                         last_detection_time_s = self.last_detection_time_s, 
                                         timeout_s = LOST_TIMEOUT)
