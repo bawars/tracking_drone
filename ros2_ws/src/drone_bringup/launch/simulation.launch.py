@@ -101,8 +101,12 @@ def generate_launch_description():
     offboard_control_node = Node(
         package = 'px4_adapter',
         executable = 'offboard_control',
-        parameters = [{'use_sim_time': True}],
+        parameters = [{
+            'use_sim_time': True,
+            'setpoint.takeoff_height_m': 1.7,
+        }],
     )
+
 
     target_detector_node = Node(
         package = 'perception',

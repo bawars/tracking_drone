@@ -52,6 +52,7 @@ from px4_adapter.px4.messages import (
 )
 
 from px4_adapter.domain.frames import FRAME_ID_MAP
+from px4_adapter.nodes.params import declare_config
 
 # DroneCommand's yaw-mode numbers -> our YawMode
 _YAW_MODES = {
@@ -75,16 +76,13 @@ class OffboardControl(Node):
         super().__init__('offboard_control')    # node name
         self.get_logger().info('Offboard Control process initiated')
 
-        self.setpoints = SetpointManager(SetpointConfig())
-        self.settle_tolerance = SettleTolerance()
-
-        # parameters
-        self.declare_parameter('auto_land', False)
-        self.auto_land = self.get_parameter('auto_land').value
-
+        # settings: one ROS parameter per config field (see nodes/params.py)
+        self.setpoints = SetpointManager(declare_config(self, "setpoint", SetpointConfig))
+        self.settle_tolerance = declare_config(self, "settle", SettleTolerance)
         self.flight_sequence = FlightSequence(
-            config = FlightSequenceConfig(auto_land=self.auto_land)
+            config=declare_config(self, "flight_sequence", FlightSequenceConfig)
         )
+
 
         
         self.latest_local_position: LocalPositionNed | None = None
