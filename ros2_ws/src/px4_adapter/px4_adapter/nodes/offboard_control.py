@@ -260,8 +260,11 @@ class OffboardControl(Node):
 
         yaw_mode = _YAW_MODES.get(msg.yaw_mode)
         if yaw_mode is None:
-            self.get_logger().warning(f"Could not recognize valid yaw command mode: {msg.yaw_mode}")
-            yaw_mode = YawMode.IGNORE
+            self.get_logger().warning(
+                f"Could not recognize valid yaw command mode: {msg.yaw_mode}",
+                throttle_duration_sec=2.0,
+            )
+            return
 
         if msg.use_position:
             p = msg.position_cmd
