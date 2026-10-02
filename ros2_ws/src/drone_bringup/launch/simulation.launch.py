@@ -2,7 +2,10 @@ import os
 import math
 
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription, ExecuteProcess
+
+from launch.actions import IncludeLaunchDescription, ExecuteProcess, DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
+
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from ament_index_python.packages import get_package_share_directory
 
@@ -10,9 +13,21 @@ from launch_ros.actions import Node
 
 neg_pi_div_two = - (math.pi/2)
 
+
+
+
 def generate_launch_description():
 
     launch_description = LaunchDescription()
+
+
+    launch_description.add_action(DeclareLaunchArgument(
+        'takeoff_height_m',
+        default_value='1.7',
+        description='hover height after takeoff, in metre (with a decimal point)',
+    ))
+
+
 
     ################################################
     #### PATHS
@@ -103,7 +118,7 @@ def generate_launch_description():
         executable = 'offboard_control',
         parameters = [{
             'use_sim_time': True,
-            'setpoint.takeoff_height_m': 1.7,
+            'setpoint.takeoff_height_m': LaunchConfiguration('takeoff_height_m'),
         }],
     )
 
