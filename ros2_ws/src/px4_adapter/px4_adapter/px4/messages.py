@@ -5,9 +5,18 @@ Plain functions: no ROS node, no publishing, no logging, no decisions """
 from dataclasses import dataclass
 from builtin_interfaces.msg import Time
 
-from px4_msgs.msg import VehicleCommand, VehicleCommandAck, VehicleAttitude, VehicleLocalPosition
+from px4_msgs.msg import (
+    OffboardControlMode, 
+    TrajectorySetpoint,
+    VehicleCommand, 
+    VehicleCommandAck, 
+    VehicleAttitude, 
+    VehicleLocalPosition,
+)
 
 from px4_adapter.domain.flight_sequence import AckOutcome, FlightAction
+from px4_adapter.domain.setpoints import Setpoint
+
 from px4_adapter.px4.protocol import (
     ARM,
     CMD_ARM_DISARM,
@@ -48,6 +57,30 @@ def build_command(action: FlightAction, timestamp_us: int) -> VehicleCommand:
     msg.source_system = SOURCE_SYSTEM_ID
     msg.source_component = SOURCE_COMPONENT_ID
     msg.from_external = True      # command comes from outside PX4
+    return msg
+
+def build_heartbeat(timestamp_us: int) -> OffboardControlMode:
+    """Message for communicating 'still in control' i.e. Offboard mode; 
+    tells PX4 we steer by position"""
+    
+    msg = OffboardControlMode()
+    msg.timestamp = timestamp_us
+    msg.position = True
+    msg.velocity = False
+    msg.acceleration = False
+    msg.attitude = False
+    msg.body_rate = False
+    msg.thrust_and_torque = False
+    msg.direct_actuator = False
+    return msg
+
+def build_trajectory_setpoint(setpoint: Setpoint, timestamp_us: int) -> TrajectorySetpoint:
+    """Target message for PX4. None becomes NaN ('not controlled')."""
+    msg = TrajectorySetpoint()
+    msg.timestamp = timestamp_us
+    msg.position = setpoint.position
+    msg.yaw = float('nan') if setpoint.yaw_rad is None else setpoint.yaw_rad
+    msg.yawspeed = float('nan') if setpoint.yaw_rate_radps is None else setpoint.yaw_rate_radps
     return msg
 
 

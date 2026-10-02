@@ -2,7 +2,8 @@ import rclpy
 from rclpy.node import Node
 
 
-from px4_msgs.msg import (OffboardControlMode, 
+from px4_msgs.msg import (
+                            OffboardControlMode, 
                             TrajectorySetpoint, 
                             VehicleCommand, 
                             VehicleCommandAck,
@@ -29,6 +30,7 @@ from px4_adapter.domain.setpoints import(
     SetpointConfig,
     SettleTolerance,
     is_at_setpoint,
+    Setpoint,
 )
 
 from px4_adapter.px4.protocol import (
@@ -47,7 +49,9 @@ from px4_adapter.px4.messages import (
     is_answer_to,
     ack_outcome,
     read_local_position,
-    LocalPositionNed
+    LocalPositionNed,
+    build_heartbeat,
+    build_trajectory_setpoint,
 )
 
 
@@ -131,47 +135,14 @@ class OffboardControl(Node):
         self.has_received_vehicle_status = True
         self.preflight_checks_pass = msg.pre_flight_checks_pass
 
-    def publish_offboard_heartbeat(self) -> None:
-        """signal for offboard position takeover"""
-        
-        msg = OffboardControlMode()
-        
-        msg.timestamp = self.get_px4_timestamp_us()
-        msg.position = True             # we signal that the takeover will involve spatial repositioning
-        
-        msg.velocity = False            # these would default to False even if not explicitly stated
-        msg.acceleration = False
-        msg.attitude = False
-        msg.body_rate = False
-        msg.thrust_and_torque = False
-        msg.direct_actuator = False
 
-        self.offboard_mode_publisher.publish(msg)
-
-
-    def publish_trajectory_setpoint(self, position: tuple[float, float, float]) -> None:
-
-        msg = TrajectorySetpoint()
-
-        msg.timestamp = self.get_px4_timestamp_us()
-        msg.position = position
-
-
+    def _current_setpoint(self) -> Setpoint:
+        """The latest target, from the commands received so far."""
         if self.active_yaw_mode == DroneCommand.YAW_MODE_ANGLE:
-            msg.yaw = self.yaw_rad_ned
-            msg.yawspeed = float('nan')
-
-        elif self.active_yaw_mode == DroneCommand.YAW_MODE_RATE:
-            msg.yaw = float('nan')
-            msg.yawspeed = self.yaw_rate_radps_ned
-
-
-        else:
-            msg.yaw = float('nan')
-            msg.yawspeed = float('nan')
-
-
-        self.trajectory_setpoint_publisher.publish(msg)
+            return Setpoint(self.latest_commanded_position_ned, yaw_rad=self.yaw_rad_ned)
+        if self.active_yaw_mode == DroneCommand.YAW_MODE_RATE:
+            return Setpoint(self.latest_commanded_position_ned, yaw_rate_radps=self.yaw_rate_radps_ned)
+        return Setpoint(self.latest_commanded_position_ned)
 
 
     def send_position_cmd(self):
@@ -205,8 +176,12 @@ class OffboardControl(Node):
 
 
         if self.flight_sequence.continue_stream_setpoint():
-            self.publish_offboard_heartbeat()
-            self.publish_trajectory_setpoint(position = self.latest_commanded_position_ned)
+            timestamp_us = self.get_px4_timestamp_us()
+            self.offboard_mode_publisher.publish(build_heartbeat(timestamp_us))
+            self.trajectory_setpoint_publisher.publish(
+                build_trajectory_setpoint(self._current_setpoint(), timestamp_us)
+            )
+
 
         at_setpoint = self._is_at_setpoint()
 
