@@ -8,7 +8,7 @@ from px4_adapter.domain.frames import enu_to_ned, yaw_enu_to_ned, yaw_rate_enu_t
 class SetpointConfig:
 
     """settings for the position and yaw targets sent to PX4"""
-    initial_position_ned: tuple[float, float, float] = (0.0, 0.0, -1.7)
+    takeoff_height_m: float = 1.7
     yaw_rate_timeout_s: float = 0.3    # stop turning if no new turn commands come within this time
 
 
@@ -76,7 +76,7 @@ class SetpointManager:
 
     def __init__(self, config: SetpointConfig):
         self._config = config
-        self._setpoint = Setpoint(position = config.initial_position_ned)
+        self._setpoint = Setpoint(position = (0.0, 0.0, -config.takeoff_height_m)) # start point = PX4's origin; NED z points down --> "up" is negative
         self._rate_received_s: float | None = None # only set while turning at a rate
 
     @property
