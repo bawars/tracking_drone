@@ -25,7 +25,16 @@ def generate_launch_description():
         remappings= [(gz_path_camera_info, '/front_camera/camera_info')]
     )
 
-    
+
+    gz_odometry_bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        name = 'odometry_bridge',
+        arguments=['/model/target_box/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry'],
+        remappings=[('/model/target_box/odometry', '/eval/target_truth')]
+    )
+
+
     clock_bridge = Node(
         package='ros_gz_bridge',
         executable='parameter_bridge',
@@ -40,6 +49,7 @@ def generate_launch_description():
     launch_description.add_action(image_bridge_remap)
     launch_description.add_action(camera_info_bridge_remap)
     launch_description.add_action(clock_bridge)
+    launch_description.add_action(gz_odometry_bridge)
 
 
 

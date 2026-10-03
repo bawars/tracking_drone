@@ -126,6 +126,14 @@
         name="gz::sim::systems::VelocityControl">
       </plugin>
 
+      <!--gazebos odometry publisher so we can compare ground truth position to estimates; publishes on the gz topic /model/target_box/odometry-->
+      <plugin
+        filename="gz-sim-odometry-publisher-system"
+        name="gz::sim::systems::OdometryPublisher">
+        <dimensions>3</dimensions>
+      </plugin>
+
+
       
     </model>
 
