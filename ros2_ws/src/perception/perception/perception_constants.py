@@ -33,3 +33,7 @@ FRAME_ID_GROUND = "ground"
 #### TARGET LOCK MSG + NODE constant
 
 LOST_TIMEOUT = 0.5  # seconds
+
+
+### TF BUFFER
+TF_LOOKUP_TIMEOUT = 0.05 # seconds

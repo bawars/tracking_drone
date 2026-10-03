@@ -1,5 +1,7 @@
 import rclpy
 from rclpy.node import Node
+from rclpy.duration import Duration
+from rclpy.executors import MultiThreadedExecutor
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -16,7 +18,7 @@ from tf2_ros import TransformException
 
 from geometry_msgs.msg import TransformStamped
 
-from perception.perception_constants import FRAME_ID_MAP, FRAME_ID_GROUND
+from perception.perception_constants import FRAME_ID_MAP, FRAME_ID_GROUND, TF_LOOKUP_TIMEOUT
 
 
 ### CONSTANTS
@@ -78,6 +80,7 @@ class TargetEstimator(Node):
                 target_frame = target_frame,
                 source_frame = source_frame,
                 time = time,
+                timeout = Duration(seconds = TF_LOOKUP_TIMEOUT),
                 )
 
             
@@ -293,9 +296,12 @@ def main(args=None):
 
     rclpy.init(args=args)
     target_estimator = TargetEstimator()
+    
+    executor = MultiThreadedExecutor()
+    executor.add_node(target_estimator)
 
     try:
-        rclpy.spin(target_estimator)
+        executor.spin()
 
     finally:
         target_estimator.destroy_node()
