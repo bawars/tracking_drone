@@ -12,7 +12,7 @@ from control.control_constants import FRAME_ID_MAP
 
 #Temprorary Constans
 
-STANDOFF = 3.0 #m
+STANDOFF = 4.0 #m
 MAX_TIMESTAMP_DIFFERENCE_NS = 100_000_000
 SAMPLES_TO_LATCH = 20
 
