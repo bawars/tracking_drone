@@ -30,8 +30,8 @@ class TargetEstimator(Node):
         
         super().__init__('target_estimator')
 
-        self.declare_parameter('target_height_m', 1.0)
-        self.target_height_m = self.get_parameter('target_height_m').value
+        self.declare_parameter('target_centre_height_m', 1.0)
+        self.target_centre_height_m = self.get_parameter('target_centre_height_m').value
 
         #subscribers
         self.camera_info_subscriber = self.create_subscription(msg_type = CameraInfo,
@@ -106,14 +106,13 @@ class TargetEstimator(Node):
             return
 
 
-        #calculate ROI centre pixels (u,v)
+        #calculate ROI pixels (u,v)
         width = measurement_msg.roi.width
         height = measurement_msg.roi.height
         x_offset = measurement_msg.roi.x_offset
         y_offset = measurement_msg.roi.y_offset
 
-        u, v = get_roi_centre_px(width = width, height = height, x_offset = x_offset, y_offset = y_offset)
-
+        u, v = get_roi_px(width = width, height = height, x_offset = x_offset, y_offset = y_offset, x_frac = 0.5, y_frac = 1)
 
         # get pixel unit ray direction (frame is camera_optical_frame)
         unit_ray_direction = pixel_to_unit_ray_optical(
@@ -135,7 +134,7 @@ class TargetEstimator(Node):
             return
         
         ground_z_in_map = map_from_ground_tf.transform.translation.z
-        plane_z = ground_z_in_map + self.target_height_m
+        plane_z = ground_z_in_map
 
         
         map_from_camera_tf = self._safe_tf_lookup(
@@ -168,15 +167,20 @@ class TargetEstimator(Node):
 
 
 
-        target_position_enu = intersect_ray_with_horizontal_plane(
+        foot_point_enu = intersect_ray_with_horizontal_plane(
             origin_enu = camera_origin_enu,
             direction_enu = ray_direction_enu,
             plane_z_enu = plane_z,
             )
 
-        if target_position_enu is None:
+        if foot_point_enu is None:
             return
 
+        # the ray hits where the target touches the ground; we lift that point up to the target's centre.
+        # z must stay the centre: approaching_controller flies at this height (ground z = flies into the ground)
+        target_centre_enu = foot_point_enu + np.array([0.0, 0.0, self.target_centre_height_m])
+
+        
         est_msg = TargetEstimate()
         
         est_msg.header.frame_id = FRAME_ID_MAP
@@ -185,7 +189,7 @@ class TargetEstimator(Node):
         est_msg.pose_estimate.pose.position.x, 
         est_msg.pose_estimate.pose.position.y, 
         est_msg.pose_estimate.pose.position.z,
-        ) = target_position_enu[0:3]
+        ) = target_centre_enu[0:3]
 
         # placeholder identity quaternion
         est_msg.pose_estimate.pose.orientation.w = 1.0
@@ -195,7 +199,7 @@ class TargetEstimator(Node):
             f"msmt timestamp: {measurement_msg.header.stamp}, "
             f"(u, v): {(u, v)}, "
             f"ray_dir_enu: {ray_direction_enu}, "
-            f"target_pos_enu: {target_position_enu},"
+            f"target_pos_enu: {target_centre_enu},"
             f"camera_origin_enu: {camera_origin_enu} ",
             throttle_duration_sec=2.0)
 
@@ -204,19 +208,21 @@ class TargetEstimator(Node):
 
 
 
-def get_roi_centre_px(
+def get_roi_px(
     *,
     width: float, 
     height: float, 
     x_offset: float, 
     y_offset: float,
+    x_frac: float,
+    y_frac: float,
     ) -> tuple[float, float]:
     """Note that x--> right is positive, y down is positionve. --->
                                                                |
     return is (u,v) : horizontal, vertical                       """
     # u, v = (x_offset + width/2, y_offset + height/2)
 
-    return (x_offset + width/2, y_offset + height/2)
+    return (x_offset + width*x_frac, y_offset + height*y_frac)
 
 
 
