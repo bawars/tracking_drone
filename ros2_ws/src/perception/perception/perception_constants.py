@@ -37,3 +37,9 @@ LOST_TIMEOUT = 0.5  # seconds
 
 ### TF BUFFER
 TF_LOOKUP_TIMEOUT = 0.05 # seconds
+
+### Filter Settings
+# KF
+SIGMA_M = 0.05 # m
+SIGMA_A = 0.5   # m/s²
+SIGMA_V = 1.0   # m/s

@@ -18,6 +18,7 @@ from tf2_ros import TransformException
 
 from geometry_msgs.msg import TransformStamped
 
+from perception.target_filter import KalmanFilter
 from perception.perception_constants import FRAME_ID_MAP, FRAME_ID_GROUND, TF_LOOKUP_TIMEOUT
 
 
@@ -64,6 +65,7 @@ class TargetEstimator(Node):
         self.cx: float | None = None
         self.cy: float | None = None
 
+        self.target_kf = KalmanFilter()
 
     def _safe_tf_lookup(self,
                         *, 
@@ -183,7 +185,20 @@ class TargetEstimator(Node):
         # z must stay the centre: approaching_controller flies at this height (ground z = flies into the ground)
         target_centre_enu = foot_point_enu + np.array([0.0, 0.0, self.target_centre_height_m])
 
+        img_time_s = img_time.nanoseconds / 1e9
+
+        if self.target_kf.x is None:
+            self.target_kf.initialize(
+                    x0=target_centre_enu[0],
+                    y0=target_centre_enu[1],
+                    t=img_time_s,
+                )
+        else:
+            if not self.target_kf.predict(t=img_time_s):
+                return
         
+            self.target_kf.correct(mx = target_centre_enu[0], my = target_centre_enu[1])
+
         est_msg = TargetEstimate()
         
         est_msg.header.frame_id = FRAME_ID_MAP
@@ -192,7 +207,13 @@ class TargetEstimator(Node):
         est_msg.pose_estimate.pose.position.x, 
         est_msg.pose_estimate.pose.position.y, 
         est_msg.pose_estimate.pose.position.z,
-        ) = target_centre_enu[0:3]
+        ) = (self.target_kf.x[0], self.target_kf.x[1], target_centre_enu[2])
+
+
+        (
+        est_msg.twist_estimate.twist.linear.x,
+        est_msg.twist_estimate.twist.linear.y,
+        ) = self.target_kf.x[2], self.target_kf.x[3]
 
         # placeholder identity quaternion
         est_msg.pose_estimate.pose.orientation.w = 1.0
