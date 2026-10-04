@@ -1,9 +1,8 @@
 import numpy as np
-from perception.perception_constants import (SIGMA_A, SIGMA_M, SIGMA_V)
 
 class KalmanFilter:
 
-    def __init__(self, sigma_m: float = SIGMA_M, sigma_a: float = SIGMA_A, sigma_v: float = SIGMA_V):
+    def __init__(self, sigma_m: float, sigma_a: float, sigma_v: float):
         """sigma_m  measurement noise
             *_a,*_v acceleration and velocity uncertainty """
 

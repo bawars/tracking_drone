@@ -19,12 +19,13 @@ from tf2_ros import TransformException
 from geometry_msgs.msg import TransformStamped
 
 from perception.target_filter import KalmanFilter
-from perception.perception_constants import FRAME_ID_MAP, FRAME_ID_GROUND, TF_LOOKUP_TIMEOUT, UNKNOWN_VARIANCE
+from perception.perception_constants import FRAME_ID_MAP, FRAME_ID_GROUND, TF_LOOKUP_TIMEOUT, UNKNOWN_VARIANCE, SIGMA_A, SIGMA_M, SIGMA_V
 
 
 ### CONSTANTS
 MIN_RAY_SLOPE = 0.05        
 MAX_RANGE_M = 15.0          
+
 
 
 class TargetEstimator(Node):
@@ -35,6 +36,10 @@ class TargetEstimator(Node):
 
         self.declare_parameter('target_centre_height_m', 1.0)
         self.target_centre_height_m = self.get_parameter('target_centre_height_m').value
+
+        self.declare_parameter('filter.sigma_m', SIGMA_M)
+        self.declare_parameter('filter.sigma_a', SIGMA_A)
+        self.declare_parameter('filter.sigma_v', SIGMA_V)
 
         #subscribers
         self.camera_info_subscriber = self.create_subscription(msg_type = CameraInfo,
@@ -77,7 +82,12 @@ class TargetEstimator(Node):
         self.cx: float | None = None
         self.cy: float | None = None
 
-        self.target_filter = KalmanFilter()
+
+        self.target_filter = KalmanFilter(
+            sigma_m=self.get_parameter('filter.sigma_m').value, 
+            sigma_a=self.get_parameter('filter.sigma_a').value, 
+            sigma_v=self.get_parameter('filter.sigma_v').value,
+            )
 
 
     def _safe_tf_lookup(self,
