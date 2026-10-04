@@ -65,7 +65,8 @@ class TargetEstimator(Node):
         self.cx: float | None = None
         self.cy: float | None = None
 
-        self.target_kf = KalmanFilter()
+        self.target_filter = KalmanFilter()
+
 
     def _safe_tf_lookup(self,
                         *, 
@@ -187,17 +188,17 @@ class TargetEstimator(Node):
 
         img_time_s = img_time.nanoseconds / 1e9
 
-        if self.target_kf.x is None:
-            self.target_kf.initialize(
-                    x0=target_centre_enu[0],
-                    y0=target_centre_enu[1],
-                    t=img_time_s,
-                )
-        else:
-            if not self.target_kf.predict(t=img_time_s):
-                return
-        
-            self.target_kf.correct(mx = target_centre_enu[0], my = target_centre_enu[1])
+
+        if not self.target_filter.update(
+            mx = target_centre_enu[0],
+            my = target_centre_enu[1],
+            t = img_time_s,
+        ):
+            return
+
+
+        px, py = self.target_filter.position()
+
 
         est_msg = TargetEstimate()
         
@@ -207,13 +208,13 @@ class TargetEstimator(Node):
         est_msg.pose_estimate.pose.position.x, 
         est_msg.pose_estimate.pose.position.y, 
         est_msg.pose_estimate.pose.position.z,
-        ) = (self.target_kf.x[0], self.target_kf.x[1], target_centre_enu[2])
+        ) = (px, py, target_centre_enu[2])
 
 
         (
         est_msg.twist_estimate.twist.linear.x,
         est_msg.twist_estimate.twist.linear.y,
-        ) = self.target_kf.x[2], self.target_kf.x[3]
+        ) = self.target_filter.velocity()
 
         # placeholder identity quaternion
         est_msg.pose_estimate.pose.orientation.w = 1.0

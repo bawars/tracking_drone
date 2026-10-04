@@ -11,33 +11,68 @@ class KalmanFilter:
         self.sigma_a = sigma_a
         self.sigma_v = sigma_v
 
-        self.x: np.ndarray | None = None    # current 4_state guess; None means not started
-        self.P: np.ndarray | None = None
-        self.last_time: float | None = None  # last measurement time stamp
+        self._x: np.ndarray | None = None    # current 4_state guess; None means not started
+        self._P: np.ndarray | None = None
+        self._last_time: float | None = None  # last measurement time stamp
 
 
-    def initialize(self, 
+    def reset(self) -> None:
+        
+        self._x = None
+        self._P = None
+        self._last_time = None
+
+    
+    def update(self,
+        *,
+        mx: float,
+        my: float,
+        t: float,
+    ) -> bool:
+
+        if self._x is None:
+            self._initialize(x0 = mx, y0 = my, t=t)
+            return True
+
+        if not self._predict(t=t):
+            return False    # skip a measurement if timestamp is same as last
+
+        self._correct(mx = mx, my=my)
+        return True
+            
+            
+            
+    def position(self) -> tuple[float, float]:
+        return self._x[0], self._x[1]
+
+    def velocity(self) -> tuple[float, float]:
+        return self._x[2], self._x[3]
+
+
+    def _initialize(self, 
         *,
         x0: float, 
         y0: float, 
         t: float,
-    ) -> None:
+    ) -> bool:
 
-        self.x = np.array([x0, y0, 0.0, 0.0], dtype=float)
-        self.P = np.diag([
+        self._x = np.array([x0, y0, 0.0, 0.0], dtype=float)
+        self._P = np.diag([
             self.sigma_m**2,
             self.sigma_m**2,
             self.sigma_v**2,
             self.sigma_v**2,
         ])
 
-        self.last_time = t
+        self._last_time = t
+
+        return True
 
 
-    def predict(self, *, t: float) -> bool:
+    def _predict(self, *, t: float) -> bool:
         """predict current state from current guess, predict uncertainty evolution"""
 
-        dt = t - self.last_time
+        dt = t - self._last_time
         
         if dt<=0:
             return False
@@ -59,14 +94,14 @@ class KalmanFilter:
         ], dtype=float)
 
 
-        self.x = F @ self.x
-        self.P = F @ self.P @ F.T + Q
+        self._x = F @ self._x
+        self._P = F @ self._P @ F.T + Q
 
-        self.last_time = t
+        self._last_time = t
 
         return True
 
-    def correct(self, *, mx: float, my: float) -> None:
+    def _correct(self, *, mx: float, my: float) -> bool:
         """pull the predicted guess toward a measured position (mx, my)"""
 
         z = np.array([mx, my], dtype=float)     # our measurement
@@ -78,9 +113,14 @@ class KalmanFilter:
 
         R = (self.sigma_m**2) * np.eye(2)       # measurement noise
 
-        y = z - H @ self.x                      # residual: measurement minus prediction
-        S = H @ self.P @ H.T + R                # how big that gap is expected to be
-        K = self.P @ H.T @ np.linalg.inv(S)     # gain: how much of the gap to accept (4x2)
+        y = z - H @ self._x                      # residual: measurement minus prediction
+        S = H @ self._P @ H.T + R                # how big that gap is expected to be
+        K = self._P @ H.T @ np.linalg.inv(S)     # gain: how much of the gap to accept (4x2)
 
-        self.x = self.x + K @ y                 # new guess
-        self.P = (np.eye(4) - K @ H) @ self.P   # new uncertainty, smaller than before
+        self._x = self._x + K @ y                 # new guess
+        self._P = (np.eye(4) - K @ H) @ self._P   # new uncertainty, smaller than before
+
+        return True
+            
+
+
