@@ -7,7 +7,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from sensor_msgs.msg import CameraInfo
-from drone_interfaces.msg import TargetMeasurement, TargetEstimate
+from drone_interfaces.msg import TargetMeasurement, TargetEstimate, TargetLock
 
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
@@ -51,10 +51,22 @@ class TargetEstimator(Node):
                                                                         qos_profile = 10,
                                                                         )
 
+
+        self.target_lock_subscriber = self.create_subscription(
+                                                            msg_type = TargetLock,
+                                                            topic = '/target_lock',
+                                                            callback = self.on_target_lock,
+                                                            qos_profile=10,
+                                                            )
+
+
+        #publishers
         self.target_estimate_publisher = self.create_publisher(msg_type = TargetEstimate,
                                                                 topic = '/target_estimate',
                                                                 qos_profile = 10,
                                                                 )
+
+
 
 
         self.tf_buffer = Buffer()
@@ -103,6 +115,10 @@ class TargetEstimator(Node):
         self.cx = cam_info_msg.k[2]
         self.cy = cam_info_msg.k[5]
 
+
+    def on_target_lock(self, msg: TargetLock):
+        if not msg.target_locked:
+            self.target_filter.reset()
 
     def on_target_measurement(self, measurement_msg: TargetMeasurement):
         
