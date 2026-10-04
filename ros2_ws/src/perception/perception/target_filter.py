@@ -48,6 +48,12 @@ class KalmanFilter:
     def velocity(self) -> tuple[float, float]:
         return self._x[2], self._x[3]
 
+    def position_covariance(self) -> np.ndarray:
+        return self._P[0:2, 0:2]
+
+    def velocity_covariance(self) -> np.ndarray:
+        return self._P[2:4, 2:4]
+
 
     def _initialize(self, 
         *,

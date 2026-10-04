@@ -19,7 +19,7 @@ from tf2_ros import TransformException
 from geometry_msgs.msg import TransformStamped
 
 from perception.target_filter import KalmanFilter
-from perception.perception_constants import FRAME_ID_MAP, FRAME_ID_GROUND, TF_LOOKUP_TIMEOUT
+from perception.perception_constants import FRAME_ID_MAP, FRAME_ID_GROUND, TF_LOOKUP_TIMEOUT, UNKNOWN_VARIANCE
 
 
 ### CONSTANTS
@@ -236,13 +236,16 @@ class TargetEstimator(Node):
         est_msg.pose_estimate.pose.orientation.w = 1.0
 
 
-        self.get_logger().debug(
-            f"msmt timestamp: {measurement_msg.header.stamp}, "
-            f"(u, v): {(u, v)}, "
-            f"ray_dir_enu: {ray_direction_enu}, "
-            f"target_pos_enu: {target_centre_enu},"
-            f"camera_origin_enu: {camera_origin_enu} ",
-            throttle_duration_sec=2.0)
+        cov_matrix = UNKNOWN_VARIANCE*np.eye(6)
+        
+        pose_cov = cov_matrix.copy()
+        pose_cov[0:2, 0:2] = self.target_filter.position_covariance()
+        est_msg.pose_estimate.covariance = pose_cov.flatten()
+
+
+        twist_cov = cov_matrix.copy()
+        twist_cov[0:2, 0:2] = self.target_filter.velocity_covariance()
+        est_msg.twist_estimate.covariance = twist_cov.flatten()
 
         self.target_estimate_publisher.publish(est_msg)
         

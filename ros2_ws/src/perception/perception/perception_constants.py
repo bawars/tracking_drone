@@ -43,3 +43,5 @@ TF_LOOKUP_TIMEOUT = 0.05 # seconds
 SIGMA_M = 0.05 # m
 SIGMA_A = 0.5   # m/s²
 SIGMA_V = 1.0   # m/s
+
+UNKNOWN_VARIANCE = 1e6
