@@ -71,7 +71,7 @@ class TargetEstimator(Node):
                                                                 qos_profile = 10,
                                                                 )
 
-
+    
 
 
         self.tf_buffer = Buffer()
@@ -118,24 +118,14 @@ class TargetEstimator(Node):
 
         return tf_object
 
-    def on_camera_info(self, cam_info_msg: CameraInfo):
 
-        self.fx = cam_info_msg.k[0]
-        self.fy = cam_info_msg.k[4]
-        self.cx = cam_info_msg.k[2]
-        self.cy = cam_info_msg.k[5]
+    def _measure_target_centre(self, measurement_msg: TargetMeasurement) -> np.ndarray | None:
+         
 
-
-    def on_target_lock(self, msg: TargetLock):
-        if not msg.target_locked:
-            self.target_filter.reset()
-
-    def on_target_measurement(self, measurement_msg: TargetMeasurement):
-        
         img_time = Time.from_msg(measurement_msg.header.stamp)
 
         if None in (self.fx, self.fy, self.cx, self.cy):
-            return
+            return None
 
 
         #calculate ROI pixels (u,v)
@@ -163,7 +153,7 @@ class TargetEstimator(Node):
                                             time = Time(),
                                             )
         if map_from_ground_tf is None:
-            return
+            return None
         
         ground_z_in_map = map_from_ground_tf.transform.translation.z
         plane_z = ground_z_in_map
@@ -176,7 +166,7 @@ class TargetEstimator(Node):
                                             )
 
         if map_from_camera_tf is None:
-            return
+            return None
 
 
         camera_origin_enu = np.array([
@@ -206,22 +196,16 @@ class TargetEstimator(Node):
             )
 
         if foot_point_enu is None:
-            return
+            return None
 
         # the ray hits where the target touches the ground; we lift that point up to the target's centre.
         # z must stay the centre: approaching_controller flies at this height (ground z = flies into the ground)
         target_centre_enu = foot_point_enu + np.array([0.0, 0.0, self.target_centre_height_m])
 
-        img_time_s = img_time.nanoseconds / 1e9
+        return target_centre_enu
+        
 
-
-        if not self.target_filter.update(
-            mx = target_centre_enu[0],
-            my = target_centre_enu[1],
-            t = img_time_s,
-        ):
-            return
-
+    def _build_estimate_msg(self, stamp, z) -> TargetEstimate:
 
         px, py = self.target_filter.position()
 
@@ -229,12 +213,12 @@ class TargetEstimator(Node):
         est_msg = TargetEstimate()
         
         est_msg.header.frame_id = FRAME_ID_MAP
-        est_msg.header.stamp = measurement_msg.header.stamp
+        est_msg.header.stamp = stamp
         (
         est_msg.pose_estimate.pose.position.x, 
         est_msg.pose_estimate.pose.position.y, 
         est_msg.pose_estimate.pose.position.z,
-        ) = (px, py, target_centre_enu[2])
+        ) = (px, py, z)
 
 
         (
@@ -256,6 +240,43 @@ class TargetEstimator(Node):
         twist_cov = cov_matrix.copy()
         twist_cov[0:2, 0:2] = self.target_filter.velocity_covariance()
         est_msg.twist_estimate.covariance = twist_cov.flatten()
+
+        return est_msg
+
+
+    def on_camera_info(self, cam_info_msg: CameraInfo):
+
+        self.fx = cam_info_msg.k[0]
+        self.fy = cam_info_msg.k[4]
+        self.cx = cam_info_msg.k[2]
+        self.cy = cam_info_msg.k[5]
+
+
+    def on_target_lock(self, msg: TargetLock):
+        if not msg.target_locked:
+            self.target_filter.reset()
+
+    def on_target_measurement(self, measurement_msg: TargetMeasurement):
+        
+        img_time = Time.from_msg(measurement_msg.header.stamp)
+
+        target_centre_enu = self._measure_target_centre(measurement_msg = measurement_msg)
+        
+        if target_centre_enu is None:
+            return
+
+        img_time_s = img_time.nanoseconds / 1e9
+
+
+        if not self.target_filter.update(
+            mx = target_centre_enu[0],
+            my = target_centre_enu[1],
+            t = img_time_s,
+        ):
+            return
+
+
+        est_msg = self._build_estimate_msg(stamp = measurement_msg.header.stamp, z = target_centre_enu[2])
 
         self.target_estimate_publisher.publish(est_msg)
         
