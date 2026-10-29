@@ -8,7 +8,7 @@ from geometry_msgs.msg import Point
 
 from enum import IntEnum
 
-from control.control_constants import FRAME_ID_MAP
+from control.control_constants import FRAME_ID_MAP, STANDOFF, MAX_TIMESTAMP_DIFFERENCE_NS
 from control.geometry import get_yaw, get_standoff_point_xy, get_unit_direction
 
 class Mode(IntEnum):
@@ -16,11 +16,6 @@ class Mode(IntEnum):
     TRACKING = TrackingState.TRACKING
     LOST = TrackingState.LOST
 
-
-
-#Temprorary Constants
-MAX_TIMESTAMP_DIFFERENCE_NS = 100_000_000
-STANDOFF = 4.0 #m
 
 
 
@@ -46,7 +41,7 @@ class MissionController(Node):
         self.latest_target: tuple[float, float, float] | None = None
 
 
-        self.current_mode: int = TrackingState.SEARCHING
+        self.current_mode: Mode = Mode.SEARCHING
         self.tracking_state_timer = self.create_timer(0.1, self.on_tracking_state_timer)
         
 
@@ -135,6 +130,8 @@ class MissionController(Node):
         if self.latest_lock_s is None:
             return
 
+        
+
         lock_unchanged_for_s = self.latest_lock_s - self.lock_changed_at_s
 
         mode = next_mode(
@@ -160,7 +157,10 @@ class MissionController(Node):
 
         self.tracking_state_publisher.publish(tracking_state_msg)
         
-        if self.current_mode in (TrackingState.TRACKING, TrackingState.LOST):
+        if not self.is_drone_ready:
+            return
+        
+        if self.current_mode in (Mode.TRACKING, Mode.LOST):
             self.send_follow_command()
 
 
@@ -212,8 +212,7 @@ class MissionController(Node):
         
         if self.latest_drone_position is None:
             return
-        if self.is_drone_ready is False:
-            return
+
         if self.latest_target is None:
             return
 
@@ -245,12 +244,8 @@ class MissionController(Node):
 
         yaw = get_yaw(vy, vx)
 
-        timestamp = self.get_clock().now().to_msg()
 
         drone_cmd = DroneCommand()
-
-        drone_cmd.header.stamp = timestamp
-        drone_cmd.header.frame_id = FRAME_ID_MAP
         
         drone_cmd.use_position = True
         drone_cmd.position_cmd.x = standoff_x
@@ -260,6 +255,13 @@ class MissionController(Node):
         drone_cmd.yaw_mode = drone_cmd.YAW_MODE_ANGLE
         drone_cmd.yaw_rad_enu = yaw
 
+        self._publish_command(drone_cmd)
+
+    def _publish_command(self, drone_cmd: DroneCommand):
+        """helper method for publishing a drone command"""
+
+        drone_cmd.header.stamp = self.get_clock().now().to_msg()
+        drone_cmd.header.frame_id = FRAME_ID_MAP
         self.drone_command_publisher.publish(drone_cmd)
 
 
@@ -271,20 +273,20 @@ def next_mode(*,
             give_up_s: float,
             ) -> int:
 
-            if mode == TrackingState.SEARCHING:
+            if mode == Mode.SEARCHING:
                 if is_locked and (lock_unchanged_for_s >= min_lock_s):
-                    return TrackingState.TRACKING
+                    return Mode.TRACKING
 
-            elif mode == TrackingState.TRACKING:
+            elif mode == Mode.TRACKING:
                 if not is_locked:
-                    return TrackingState.LOST
+                    return Mode.LOST
 
-            elif mode == TrackingState.LOST:
+            elif mode == Mode.LOST:
                 if is_locked and (lock_unchanged_for_s >= min_lock_s):
-                    return TrackingState.TRACKING
+                    return Mode.TRACKING
                 
                 if not is_locked and (lock_unchanged_for_s > give_up_s):
-                    return TrackingState.SEARCHING
+                    return Mode.SEARCHING
 
             return mode
 

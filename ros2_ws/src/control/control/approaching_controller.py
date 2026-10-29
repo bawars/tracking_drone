@@ -7,16 +7,8 @@ from geometry_msgs.msg import Point
 from builtin_interfaces.msg import Time as TimeMsg
 
 from drone_interfaces.msg import TargetEstimate, DroneCommand, DroneState, DroneReadiness
-from control.control_constants import FRAME_ID_MAP
+from control.control_constants import FRAME_ID_MAP, STANDOFF, MAX_TIMESTAMP_DIFFERENCE_NS
 from control.geometry import get_yaw, get_standoff_point_xy, get_unit_direction
-
-
-#Temprorary Constans
-
-STANDOFF = 4.0 #m
-MAX_TIMESTAMP_DIFFERENCE_NS = 100_000_000
-
-
 
 
 
