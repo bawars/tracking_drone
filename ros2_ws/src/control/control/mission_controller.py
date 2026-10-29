@@ -2,13 +2,26 @@ import rclpy
 from rclpy.node import Node
 from rclpy.time import Time
 
-from drone_interfaces.msg import TargetLock, TrackingState
+from drone_interfaces.msg import TargetLock, TrackingState, TargetEstimate, DroneState, DroneReadiness, DroneCommand
+from builtin_interfaces.msg import Time as TimeMsg
+from geometry_msgs.msg import Point
+
 from enum import IntEnum
+
+from control.control_constants import FRAME_ID_MAP
+from control.geometry import get_yaw, get_standoff_point_xy, get_unit_direction
 
 class Mode(IntEnum):
     SEARCHING = TrackingState.SEARCHING
     TRACKING = TrackingState.TRACKING
     LOST = TrackingState.LOST
+
+
+
+#Temprorary Constants
+MAX_TIMESTAMP_DIFFERENCE_NS = 100_000_000
+STANDOFF = 4.0 #m
+
 
 
 class MissionController(Node):
@@ -26,12 +39,18 @@ class MissionController(Node):
         self.give_up_s = self.get_parameter('give_up_s').value
 
 
+        self.latest_drone_position: Point | None = None
+        self.latest_drone_timestamp: TimeMsg | None = None
+        self.is_drone_ready: bool = False
+
+        self.latest_target: tuple[float, float, float] | None = None
+
+
         self.current_mode: int = TrackingState.SEARCHING
         self.tracking_state_timer = self.create_timer(0.1, self.on_tracking_state_timer)
         
 
         self.is_locked: bool = False  
-
         self.lock_changed_at_s: float | None = None # stamp when target_lock last flipped
         self.latest_lock_s: float | None = None #stamp of the latest lock message
 
@@ -45,6 +64,28 @@ class MissionController(Node):
         )
 
 
+        self.target_esimate_subscriber = self.create_subscription(
+                                                            msg_type = TargetEstimate,
+                                                            topic = '/target_estimate',
+                                                            callback = self.on_target_estimate,
+                                                            qos_profile = 10,
+                                                        )
+        
+        self.drone_state_subscriber = self.create_subscription(
+                                                        msg_type = DroneState,
+                                                        topic = '/drone_state',
+                                                        callback = self.on_drone_state,
+                                                        qos_profile = 10,        
+                                                        )
+
+
+        self.drone_readiness_subscriber = self.create_subscription(
+            msg_type = DroneReadiness,
+            topic = '/drone_readiness',
+            callback = self.on_drone_readiness,
+            qos_profile = 10,
+        )
+
         #publishers
 
         self.tracking_state_publisher = self.create_publisher(
@@ -53,7 +94,26 @@ class MissionController(Node):
             qos_profile=10,
         )
 
+        self.drone_command_publisher = self.create_publisher(
+                                                            msg_type = DroneCommand,
+                                                            topic = '/drone_command',
+                                                            qos_profile = 10,
+                                                        )
 
+    def _validate_drone_state(self, target_timestamp: TimeMsg) -> bool:
+
+        if (
+            self.latest_drone_position is None
+            or self.latest_drone_timestamp is None
+        ):
+            return False
+
+        target_time_ns = Time.from_msg(target_timestamp).nanoseconds
+        drone_time_ns = Time.from_msg(self.latest_drone_timestamp).nanoseconds
+
+        timestamp_difference_ns = abs(target_time_ns - drone_time_ns)
+
+        return timestamp_difference_ns <= MAX_TIMESTAMP_DIFFERENCE_NS
 
     def on_target_lock(self, msg: TargetLock):
         """callback to propagate target state based on current msg target lock"""
@@ -99,9 +159,109 @@ class MissionController(Node):
         tracking_state_msg.state = self.current_mode
 
         self.tracking_state_publisher.publish(tracking_state_msg)
-
-
         
+        if self.current_mode in (TrackingState.TRACKING, TrackingState.LOST):
+            self.send_follow_command()
+
+
+
+    def on_drone_state(self, msg: DroneState):
+        """callback method for topic drone_state, in frame_id MAP"""
+        
+        self.latest_drone_position = msg.pose.position
+        self.latest_drone_timestamp = msg.header.stamp
+
+
+    def on_drone_readiness(self, msg: DroneReadiness):
+        """callback to assess drone readiness for control commands. bool which is True or False"""
+        self.is_drone_ready = msg.ready_for_commands
+
+    
+
+    def on_target_estimate(self, msg: TargetEstimate):
+        """callback method for target_estimate subcription"""
+
+
+        timestamp = msg.header.stamp
+
+        if not self._validate_drone_state(timestamp):
+            return
+
+        if not self.is_drone_ready:
+            return
+
+
+
+
+        # target estimate coordinates, frame_id MAP
+        # we gather the target's ESTIMATED coordinates
+        tx, ty, tz = (
+                        msg.pose_estimate.pose.position.x,
+                        msg.pose_estimate.pose.position.y,
+                        msg.pose_estimate.pose.position.z,
+                    )
+
+
+        self.latest_target = (tx, ty, tz)
+
+
+
+
+    def send_follow_command(self):
+        """method for issuing drone commands"""
+        
+        if self.latest_drone_position is None:
+            return
+        if self.is_drone_ready is False:
+            return
+        if self.latest_target is None:
+            return
+
+        tx, ty, tz = self.latest_target
+
+        dx, dy, dz = (
+                        self.latest_drone_position.x,
+                        self.latest_drone_position.y,
+                        self.latest_drone_position.z,
+                    )
+
+        vx = tx - dx
+        vy = ty - dy
+        
+        direction = get_unit_direction(vx, vy)
+
+        if direction is None:
+            self.get_logger().warning(f"direction is small (r_distance ~ 0, bailing on direction distace)")
+            return
+
+        standoff_x, standoff_y = get_standoff_point_xy(
+                                            target_x = tx, 
+                                            target_y = ty, 
+                                            unit_direction = direction, 
+                                            standoff_distance = STANDOFF,
+                                            )
+
+        standoff_z = tz
+
+        yaw = get_yaw(vy, vx)
+
+        timestamp = self.get_clock().now().to_msg()
+
+        drone_cmd = DroneCommand()
+
+        drone_cmd.header.stamp = timestamp
+        drone_cmd.header.frame_id = FRAME_ID_MAP
+        
+        drone_cmd.use_position = True
+        drone_cmd.position_cmd.x = standoff_x
+        drone_cmd.position_cmd.y = standoff_y
+        drone_cmd.position_cmd.z = standoff_z
+
+        drone_cmd.yaw_mode = drone_cmd.YAW_MODE_ANGLE
+        drone_cmd.yaw_rad_enu = yaw
+
+        self.drone_command_publisher.publish(drone_cmd)
+
 
 def next_mode(*,
             mode: int, 

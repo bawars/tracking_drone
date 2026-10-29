@@ -199,7 +199,7 @@ def generate_launch_description():
     launch_description.add_action(target_estimator_node)
     # launch_description.add_action(tracking_controller_node)
     launch_description.add_action(drone_state_node)
-    launch_description.add_action(approaching_controller_node)
+    # launch_description.add_action(approaching_controller_node)
     launch_description.add_action(mission_controller_node)
     launch_description.add_action(base_link_to_camera_link_tf_node)
     launch_description.add_action(camera_link_to_camera_optical_frame_tf_node)
