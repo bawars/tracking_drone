@@ -14,7 +14,6 @@ from control.control_constants import FRAME_ID_MAP
 
 STANDOFF = 4.0 #m
 MAX_TIMESTAMP_DIFFERENCE_NS = 100_000_000
-SAMPLES_TO_LATCH = 20
 
 
 
@@ -69,8 +68,9 @@ class ApproachingController(Node):
         
         self.is_drone_ready: bool = False
 
-        self.frozen_target: tuple[float, float, float] | None = None
-        self.estimate_samples: list[tuple[float, float, float]] = []
+
+        self.latest_target: tuple[float, float, float] | None = None
+
 
 
 
@@ -111,11 +111,10 @@ class ApproachingController(Node):
             return
 
 
-        if self.frozen_target is None:
+        if self.latest_target is None:
             return
-        
 
-        tx, ty, tz = self.frozen_target
+        tx, ty, tz = self.latest_target
 
 
 
@@ -176,7 +175,6 @@ class ApproachingController(Node):
             return
 
         if not self.is_drone_ready:
-            self.estimate_samples = []
             return
 
 
@@ -190,19 +188,10 @@ class ApproachingController(Node):
                         msg.pose_estimate.pose.position.z,
                     )
 
-        # if the target is yet to be frozen, intialize freezing and assign average sample coords
-        if self.frozen_target is None:
 
-            self.estimate_samples.append((tx, ty, tz))
+        self.latest_target = (tx, ty, tz)
+        
 
-            if len(self.estimate_samples) >= SAMPLES_TO_LATCH:
-                average_pose_estimate = tuple(
-                                            sum(coordinates)/len(self.estimate_samples) 
-                                            for coordinates in zip(*self.estimate_samples)
-                                            )
-                self.frozen_target = average_pose_estimate
-                
-            return
         
 
     
