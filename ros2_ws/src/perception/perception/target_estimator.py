@@ -16,7 +16,7 @@ from tf2_ros.buffer import Buffer
 from tf2_ros.transform_listener import TransformListener
 from tf2_ros import TransformException
 
-from geometry_msgs.msg import TransformStamped
+from geometry_msgs.msg import TransformStamped, PointStamped
 
 from perception.target_filter import KalmanFilter
 from perception.perception_constants import FRAME_ID_MAP, FRAME_ID_GROUND, TF_LOOKUP_TIMEOUT, UNKNOWN_VARIANCE, SIGMA_A, SIGMA_M, SIGMA_V
@@ -72,6 +72,11 @@ class TargetEstimator(Node):
                                                                 )
 
     
+        self.target_raw_publisher = self.create_publisher(
+                                                        msg_type = PointStamped,
+                                                        topic = '/debug/target_raw',
+                                                        qos_profile = 10,
+                                                    )
 
 
         self.tf_buffer = Buffer()
@@ -120,7 +125,8 @@ class TargetEstimator(Node):
 
 
     def _measure_target_centre(self, measurement_msg: TargetMeasurement) -> np.ndarray | None:
-         
+        
+        """Helper function for mapping out the centre of our target coming in via TargetMeasurement msg"""
 
         img_time = Time.from_msg(measurement_msg.header.stamp)
 
@@ -134,6 +140,7 @@ class TargetEstimator(Node):
         x_offset = measurement_msg.roi.x_offset
         y_offset = measurement_msg.roi.y_offset
 
+        
         u, v = get_roi_px(width = width, height = height, x_offset = x_offset, y_offset = y_offset, x_frac = 0.5, y_frac = 1)
 
         # get pixel unit ray direction (frame is camera_optical_frame)
@@ -267,6 +274,15 @@ class TargetEstimator(Node):
 
         img_time_s = img_time.nanoseconds / 1e9
 
+        # saving unfiltered measurement for debugging
+        target_raw = PointStamped()
+        target_raw.header.stamp = measurement_msg.header.stamp
+        target_raw.header.frame_id = FRAME_ID_MAP
+        target_raw.point.x = target_centre_enu[0]
+        target_raw.point.y = target_centre_enu[1]
+        target_raw.point.z = target_centre_enu[2]
+
+        self.target_raw_publisher.publish(target_raw)
 
         if not self.target_filter.update(
             mx = target_centre_enu[0],
@@ -277,8 +293,8 @@ class TargetEstimator(Node):
 
 
         est_msg = self._build_estimate_msg(stamp = measurement_msg.header.stamp, z = target_centre_enu[2])
-
         self.target_estimate_publisher.publish(est_msg)
+        
         
 
 
