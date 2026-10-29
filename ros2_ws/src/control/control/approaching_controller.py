@@ -62,7 +62,7 @@ class ApproachingController(Node):
 
 
 
-
+        self.command_timer = self.create_timer(0.1, self.on_command_timer) # timer for issuing drone commands
 
         self.latest_drone_position: Point | None = None
         self.latest_drone_timestamp: TimeMsg | None = None
@@ -100,6 +100,70 @@ class ApproachingController(Node):
     def on_drone_readiness(self, msg: DroneReadiness):
         """callback to assess drone readiness for control commands. bool which is True or False"""
         self.is_drone_ready = msg.ready_for_commands
+
+
+    def on_command_timer(self):
+        
+        if self.latest_drone_position is None:
+            return
+
+        if self.is_drone_ready is False:
+            return
+
+
+        if self.frozen_target is None:
+            return
+        
+
+        tx, ty, tz = self.frozen_target
+
+
+
+        dx, dy, dz = (
+                        self.latest_drone_position.x,
+                        self.latest_drone_position.y,
+                        self.latest_drone_position.z,
+                    )
+
+
+
+        vx = tx - dx
+        vy = ty - dy
+
+        
+        direction = get_unit_direction(vx, vy)
+
+        if direction is None:
+            self.get_logger().warning(f"direction is small (r_distance ~ 0, bailing on direction distace)")
+            return
+
+        standoff_x, standoff_y = get_standoff_point_xy(
+                                            target_x = tx, 
+                                            target_y = ty, 
+                                            unit_direction = direction, 
+                                            standoff_distance = STANDOFF,
+                                            )
+
+        standoff_z = tz
+
+        yaw = get_yaw(vy, vx)
+
+        timestamp = self.get_clock().now().to_msg()
+
+        drone_cmd = DroneCommand()
+
+        drone_cmd.header.stamp = timestamp
+        drone_cmd.header.frame_id = FRAME_ID_MAP
+        
+        drone_cmd.use_position = True
+        drone_cmd.position_cmd.x = standoff_x
+        drone_cmd.position_cmd.y = standoff_y
+        drone_cmd.position_cmd.z = standoff_z
+
+        drone_cmd.yaw_mode = drone_cmd.YAW_MODE_ANGLE
+        drone_cmd.yaw_rad_enu = yaw
+
+        self.drone_command_publisher.publish(drone_cmd)
 
 
     def on_target_estimate(self, msg: TargetEstimate):
@@ -140,54 +204,9 @@ class ApproachingController(Node):
                 
             return
         
-        tx, ty, tz = self.frozen_target
 
+    
 
-
-        dx, dy, dz = (
-                        self.latest_drone_position.x,
-                        self.latest_drone_position.y,
-                        self.latest_drone_position.z,
-                    )
-
-
-
-        vx = tx - dx
-        vy = ty - dy
-
-        
-        direction = get_unit_direction(vx, vy)
-
-        if direction is None:
-            self.get_logger().warning(f"direction is small (r_distance ~ 0, bailing on direction distace)")
-            return
-
-        standoff_x, standoff_y = get_standoff_point_xy(
-                                            target_x = tx, 
-                                            target_y = ty, 
-                                            unit_direction = direction, 
-                                            standoff_distance = STANDOFF,
-                                            )
-
-        standoff_z = tz
-
-        yaw = get_yaw(vy, vx)
-
-
-        drone_cmd = DroneCommand()
-
-        drone_cmd.header.stamp = timestamp
-        drone_cmd.header.frame_id = FRAME_ID_MAP
-        
-        drone_cmd.use_position = True
-        drone_cmd.position_cmd.x = standoff_x
-        drone_cmd.position_cmd.y = standoff_y
-        drone_cmd.position_cmd.z = standoff_z
-
-        drone_cmd.yaw_mode = drone_cmd.YAW_MODE_ANGLE
-        drone_cmd.yaw_rad_enu = yaw
-
-        self.drone_command_publisher.publish(drone_cmd)
 
     
 
