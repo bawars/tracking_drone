@@ -25,7 +25,8 @@ setup(
     entry_points={
         'console_scripts': [
             'tracking_controller = control.tracking_controller:main',
-            'approaching_controller = control.approaching_controller:main'
+            'approaching_controller = control.approaching_controller:main',
+            'mission_controller = control.mission_controller:main', 
         ],
     },
 )
