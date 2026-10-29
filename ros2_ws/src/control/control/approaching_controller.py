@@ -103,6 +103,7 @@ class ApproachingController(Node):
 
 
     def on_command_timer(self):
+        """callback for issuing drone commands on a timer basis; while target is lost, drone issues latest command"""
         
         if self.latest_drone_position is None:
             return
