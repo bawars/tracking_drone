@@ -241,3 +241,12 @@ class FlightSequence:
         self.ack_elapsed = 0.0
 
         return self.awaited_action
+
+
+    def request_land(self):
+
+        if self.current_state == FlightState.HOVERING:
+            self._enter(state = FlightState.AWAITING_LAND_ACK)
+            return FlightAction.REQUEST_LAND
+
+        return None

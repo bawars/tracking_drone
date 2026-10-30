@@ -53,6 +53,10 @@ from px4_adapter.px4.messages import (
 
 from px4_adapter.domain.frames import FRAME_ID_MAP
 from px4_adapter.nodes.params import declare_config
+from std_srvs.srv import Trigger
+
+
+
 
 # DroneCommand's yaw-mode numbers -> our YawMode
 _YAW_MODES = {
@@ -107,6 +111,14 @@ class OffboardControl(Node):
                                                                         callback = self.on_drone_position,
                                                                         qos_profile = PX4_SUB_QOS,
                                                                         )
+
+
+        # services
+        self.landing_service = self.create_service(
+                                                    srv_type = Trigger,
+                                                    srv_name = '/land',
+                                                    callback = self.on_land_request
+                                                )
 
 
         self.previous_tick_time = self.get_clock().now()
@@ -283,6 +295,25 @@ class OffboardControl(Node):
             self.get_logger().warning("Ignoring command with NaN or infinite values", throttle_duration_sec=2.0)
 
 
+
+    def on_land_request(self, request, response):
+        """Service callback for /land: ask PX4 to land where the drone is now (only while hovering)."""
+
+        previous = self.flight_sequence.current_state
+        action = self.flight_sequence.request_land()
+        self._log_state_change(previous, self.flight_sequence.current_state)
+
+        if action is None:
+            response.success = False
+            response.message = f"cannot land in state:{self.flight_sequence.current_state.name}"
+            return response
+
+        self.execute_flight_action(action)
+
+        response.success = True
+        response.message = "landing requested"
+        return response
+        
 
 def main(args=None):
     rclpy.init(args=args)
