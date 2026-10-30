@@ -34,3 +34,27 @@ def get_unit_direction(x_distance: float, y_distance: float) -> tuple[float, flo
     )
 
     return unit_direction
+
+
+
+def limit_step(
+    from_xy: tuple[float, float],
+    to_xy: tuple[float, float],
+    max_step: float,
+) -> tuple[float, float]:
+    """point at most max_step from from_xy along the line to to_xy; to_xy itself if it is closer"""
+
+    dx = to_xy[0] - from_xy[0]
+    dy = to_xy[1] - from_xy[1]
+
+    distance = math.hypot(dx, dy)
+
+    if distance <= max_step:
+        return to_xy
+
+    scale = max_step / distance
+
+    return (
+        from_xy[0] + dx * scale,
+        from_xy[1] + dy * scale,
+    )

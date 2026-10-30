@@ -1,3 +1,5 @@
+import math
+
 import rclpy
 from rclpy.node import Node
 from rclpy.time import Time
@@ -9,7 +11,7 @@ from geometry_msgs.msg import Point
 from enum import IntEnum
 
 from control.control_constants import FRAME_ID_MAP, STANDOFF, MAX_TIMESTAMP_DIFFERENCE_NS
-from control.geometry import get_yaw, get_standoff_point_xy, get_unit_direction
+from control.geometry import get_yaw, get_standoff_point_xy, get_unit_direction, limit_step
 
 class Mode(IntEnum):
     SEARCHING = TrackingState.SEARCHING
@@ -29,10 +31,14 @@ class MissionController(Node):
 
         self.declare_parameter('min_lock_s', 0.8)
         self.declare_parameter('give_up_s', 3.0)
+        self.declare_parameter('search_rate_dps', 20.0)
+        self.declare_parameter('max_step_m', 2.0)
+
         #retrieve param vars
         self.min_lock_s = self.get_parameter('min_lock_s').value
         self.give_up_s = self.get_parameter('give_up_s').value
-
+        self.search_rate_radps = math.radians(self.get_parameter('search_rate_dps').value)
+        self.max_step_m = self.get_parameter('max_step_m').value
 
         self.latest_drone_position: Point | None = None
         self.latest_drone_timestamp: TimeMsg | None = None
@@ -130,7 +136,6 @@ class MissionController(Node):
         if self.latest_lock_s is None:
             return
 
-        
 
         lock_unchanged_for_s = self.latest_lock_s - self.lock_changed_at_s
 
@@ -147,6 +152,8 @@ class MissionController(Node):
                 f"Tracking State changed: "
                 f"{Mode(self.current_mode).name} -> {Mode(mode).name}"
             )
+            if mode == Mode.SEARCHING:
+                self.latest_target = None
 
         self.current_mode = mode
 
@@ -162,6 +169,10 @@ class MissionController(Node):
         
         if self.current_mode in (Mode.TRACKING, Mode.LOST):
             self.send_follow_command()
+
+        elif self.current_mode == Mode.SEARCHING:
+            self.send_search_command()
+
 
 
 
@@ -245,6 +256,8 @@ class MissionController(Node):
         yaw = get_yaw(vy, vx)
 
 
+        standoff_x, standoff_y = limit_step((dx, dy), (standoff_x, standoff_y), self.max_step_m)
+
         drone_cmd = DroneCommand()
         
         drone_cmd.use_position = True
@@ -254,6 +267,19 @@ class MissionController(Node):
 
         drone_cmd.yaw_mode = drone_cmd.YAW_MODE_ANGLE
         drone_cmd.yaw_rad_enu = yaw
+
+        self._publish_command(drone_cmd)
+
+
+
+    def send_search_command(self):
+        """method for turning the drone on the spot at the search rate; position target is left unchanged"""
+
+        drone_cmd = DroneCommand()
+
+        drone_cmd.use_position = False
+        drone_cmd.yaw_mode = drone_cmd.YAW_MODE_RATE
+        drone_cmd.yaw_rate_radps_enu = self.search_rate_radps
 
         self._publish_command(drone_cmd)
 
