@@ -24,7 +24,7 @@ from perception.perception_constants import FRAME_ID_MAP, FRAME_ID_GROUND, TF_LO
 
 ### CONSTANTS
 MIN_RAY_SLOPE = 0.05        
-MAX_RANGE_M = 15.0          
+MAX_RANGE_M = 40.0          
 
 
 
