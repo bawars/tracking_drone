@@ -4,9 +4,13 @@ import rclpy
 from rclpy.node import Node
 from rclpy.time import Time
 
+from rclpy.task import Future
+from std_srvs.srv import Trigger
+
 from drone_interfaces.msg import TargetLock, TrackingState, TargetEstimate, DroneState, DroneReadiness, DroneCommand
 from builtin_interfaces.msg import Time as TimeMsg
 from geometry_msgs.msg import Point
+
 
 from enum import IntEnum
 
@@ -35,6 +39,7 @@ class MissionController(Node):
         self.declare_parameter('give_up_s', 3.0)
         self.declare_parameter('search_rate_dps', 20.0)
         self.declare_parameter('max_step_m', 2.0)
+        self.declare_parameter('home_radius_m', 0.3)
 
         #retrieve param vars
         self.min_lock_s = self.get_parameter('min_lock_s').value
@@ -42,9 +47,13 @@ class MissionController(Node):
         self.search_rate_radps = math.radians(self.get_parameter('search_rate_dps').value)
         self.max_step_m = self.get_parameter('max_step_m').value
         self.full_turn_s = 360.0 / self.get_parameter('search_rate_dps').value
+        self.home_radius_m = self.get_parameter('home_radius_m').value
+
 
         self.home_position: tuple[float, float, float] | None = None
         self.search_started_at_s: float | None = None
+
+        
 
         self.latest_drone_position: Point | None = None
         self.latest_drone_timestamp: TimeMsg | None = None
@@ -107,6 +116,13 @@ class MissionController(Node):
                                                             qos_profile = 10,
                                                         )
 
+
+        # service clients
+        self.land_client = self.create_client(
+            srv_type = Trigger,
+            srv_name = '/land',
+        )
+
     def _validate_drone_state(self, target_timestamp: TimeMsg) -> bool:
 
         if (
@@ -153,6 +169,14 @@ class MissionController(Node):
             searching_for_s = now_s - self.search_started_at_s
 
 
+        if self.home_position is None or self.latest_drone_position is None:
+            home_distance_m = math.inf
+        else:
+            home_distance_m = math.hypot(
+                self.latest_drone_position.x - self.home_position[0],
+                self.latest_drone_position.y - self.home_position[1],
+            )
+
         mode = next_mode(
             mode = self.current_mode,
             is_locked = self.is_locked,
@@ -161,6 +185,8 @@ class MissionController(Node):
             give_up_s = self.give_up_s,
             searching_for_s = searching_for_s,
             full_turn_s = self.full_turn_s,
+            home_distance_m = home_distance_m,
+            home_radius_m = self.home_radius_m,
         )
 
         if mode != self.current_mode:
@@ -168,10 +194,8 @@ class MissionController(Node):
                 f"Tracking State changed: "
                 f"{Mode(self.current_mode).name} -> {Mode(mode).name}"
             )
-            self.search_started_at_s = None
-
-            if mode == Mode.SEARCHING:
-                self.latest_target = None
+            
+            self._on_mode_entered(mode)
 
         self.current_mode = mode
 
@@ -216,7 +240,25 @@ class MissionController(Node):
         """callback to assess drone readiness for control commands. bool which is True or False"""
         self.is_drone_ready = msg.ready_for_commands
 
-    
+    def request_land(self):
+        """ask the adapter to land; the answer arrives in on_land_response"""
+        if not self.land_client.service_is_ready():
+            self.get_logger().error("/land service not available, cannot land")
+            return
+        
+        future = self.land_client.call_async(Trigger.Request())
+        future.add_done_callback(self.on_land_response)
+
+
+    def on_land_response(self, future: Future):
+        """log adapter's answer to a land request"""
+        response = future.result()
+
+        if response.success:
+            self.get_logger().info(f"landing: {response.message}")
+        else:
+            self.get_logger().error(f"land refused: {response.message}")
+
 
     def on_target_estimate(self, msg: TargetEstimate):
         """callback method for target_estimate subcription"""
@@ -343,6 +385,18 @@ class MissionController(Node):
 
         self._publish_command(drone_cmd)
 
+
+    def _on_mode_entered(self, mode: Mode):
+        """one-off jobs that run once, on the tick a new mode starts"""
+
+        self.search_started_at_s = None # fresh search  clock when entering new mode
+
+        if mode == Mode.SEARCHING:
+            self.latest_target = None # new search --> forget old target
+
+        elif mode == Mode.LANDING:
+            self.request_land()
+
     def _publish_command(self, drone_cmd: DroneCommand):
         """helper method for publishing a drone command"""
 
@@ -359,6 +413,8 @@ def next_mode(*,
             give_up_s: float,
             searching_for_s: float,
             full_turn_s: float,
+            home_distance_m: float,
+            home_radius_m: float,
             ) -> int:
 
             if mode == Mode.SEARCHING:
@@ -368,6 +424,10 @@ def next_mode(*,
                 if searching_for_s >= full_turn_s:
                     return Mode.GOING_HOME
             
+            elif mode == Mode.GOING_HOME:
+                if home_distance_m <= home_radius_m:
+                    return Mode.LANDING
+
             elif mode == Mode.TRACKING:
                 if not is_locked:
                     return Mode.LOST
