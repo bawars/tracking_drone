@@ -206,7 +206,7 @@ class TargetEstimator(Node):
             return None
 
         # the ray hits where the target touches the ground; we lift that point up to the target's centre.
-        # z must stay the centre: approaching_controller flies at this height (ground z = flies into the ground)
+        # z must stay the centre: mission controller flies at this height (ground z = flies into the ground)
         target_centre_enu = foot_point_enu + np.array([0.0, 0.0, self.target_centre_height_m])
 
         return target_centre_enu
