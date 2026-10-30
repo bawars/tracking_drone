@@ -133,9 +133,47 @@
         <dimensions>3</dimensions>
       </plugin>
 
-
-      
     </model>
+
+
+
+    <!-- Phase E gate: wall the box drives behind -->
+    <model name="occluder_wall">
+      <static>true</static>
+      <pose>-5.2 1.0 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.2 2.8 3.0</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.2 2.8 3.0</size></box></geometry>
+          <material>
+            <ambient>0.3 0.3 0.35 1</ambient>
+            <diffuse>0.3 0.3 0.35 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Phase E gate: -->
+    <model name="blink_panel">
+      <static>true</static>
+      <pose>0 0 -10 0 0 0</pose>
+      <link name="link">
+        <visual name="visual">
+          <geometry><box><size>0.1 1.2 3.0</size></box></geometry>
+          <material>
+            <ambient>0.2 0.4 0.2 1</ambient>
+            <diffuse>0.2 0.4 0.2 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+
+
+
 
     <!--  end custom model -->
     <light name="sunUTC" type="directional">
