@@ -17,6 +17,8 @@ class Mode(IntEnum):
     SEARCHING = TrackingState.SEARCHING
     TRACKING = TrackingState.TRACKING
     LOST = TrackingState.LOST
+    GOING_HOME = TrackingState.GOING_HOME
+    LANDING = TrackingState.LANDING
 
 
 
@@ -39,6 +41,10 @@ class MissionController(Node):
         self.give_up_s = self.get_parameter('give_up_s').value
         self.search_rate_radps = math.radians(self.get_parameter('search_rate_dps').value)
         self.max_step_m = self.get_parameter('max_step_m').value
+        self.full_turn_s = 360.0 / self.get_parameter('search_rate_dps').value
+
+        self.home_position: tuple[float, float, float] | None = None
+        self.search_started_at_s: float | None = None
 
         self.latest_drone_position: Point | None = None
         self.latest_drone_timestamp: TimeMsg | None = None
@@ -136,8 +142,16 @@ class MissionController(Node):
         if self.latest_lock_s is None:
             return
 
+        now_s = self.get_clock().now().nanoseconds * 1e-9
+
 
         lock_unchanged_for_s = self.latest_lock_s - self.lock_changed_at_s
+
+        if self.search_started_at_s is None:
+            searching_for_s = 0.0
+        else:
+            searching_for_s = now_s - self.search_started_at_s
+
 
         mode = next_mode(
             mode = self.current_mode,
@@ -145,6 +159,8 @@ class MissionController(Node):
             lock_unchanged_for_s = lock_unchanged_for_s,
             min_lock_s = self.min_lock_s,
             give_up_s = self.give_up_s,
+            searching_for_s = searching_for_s,
+            full_turn_s = self.full_turn_s,
         )
 
         if mode != self.current_mode:
@@ -152,6 +168,8 @@ class MissionController(Node):
                 f"Tracking State changed: "
                 f"{Mode(self.current_mode).name} -> {Mode(mode).name}"
             )
+            self.search_started_at_s = None
+
             if mode == Mode.SEARCHING:
                 self.latest_target = None
 
@@ -167,11 +185,22 @@ class MissionController(Node):
         if not self.is_drone_ready:
             return
         
+        if self.home_position is None and self.latest_drone_position is not None:
+            self.home_position = (
+                self.latest_drone_position.x,
+                self.latest_drone_position.y,
+                self.latest_drone_position.z,
+                )
+
+        
         if self.current_mode in (Mode.TRACKING, Mode.LOST):
             self.send_follow_command()
 
         elif self.current_mode == Mode.SEARCHING:
             self.send_search_command()
+
+        elif self.current_mode == Mode.GOING_HOME:
+            self.send_go_home_command()
 
 
 
@@ -271,9 +300,40 @@ class MissionController(Node):
         self._publish_command(drone_cmd)
 
 
+    def send_go_home_command(self):
+        """fly toward the home point, at most max_step_m per command, at home height; heading left as it is"""
+
+        if self.latest_drone_position is None or self.home_position is None:
+            return
+
+
+        hx, hy, hz = self.home_position
+
+        dx, dy = (
+                        self.latest_drone_position.x,
+                        self.latest_drone_position.y,
+                    )
+
+
+        step_x, step_y = limit_step((dx, dy), (hx, hy), self.max_step_m)
+
+        drone_cmd = DroneCommand()
+        
+        drone_cmd.use_position = True
+        drone_cmd.position_cmd.x = step_x
+        drone_cmd.position_cmd.y = step_y
+        drone_cmd.position_cmd.z = hz
+
+        drone_cmd.yaw_mode = drone_cmd.YAW_MODE_IGNORE
+
+        self._publish_command(drone_cmd)
+
 
     def send_search_command(self):
         """method for turning the drone on the spot at the search rate; position target is left unchanged"""
+
+        if self.search_started_at_s is None:
+            self.search_started_at_s = self.get_clock().now().nanoseconds * 1e-9
 
         drone_cmd = DroneCommand()
 
@@ -297,12 +357,17 @@ def next_mode(*,
             lock_unchanged_for_s: float,
             min_lock_s: float,
             give_up_s: float,
+            searching_for_s: float,
+            full_turn_s: float,
             ) -> int:
 
             if mode == Mode.SEARCHING:
                 if is_locked and (lock_unchanged_for_s >= min_lock_s):
                     return Mode.TRACKING
 
+                if searching_for_s >= full_turn_s:
+                    return Mode.GOING_HOME
+            
             elif mode == Mode.TRACKING:
                 if not is_locked:
                     return Mode.LOST
