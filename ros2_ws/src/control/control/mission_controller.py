@@ -136,7 +136,15 @@ class MissionController(Node):
 
         timestamp_difference_ns = abs(target_time_ns - drone_time_ns)
 
-        return timestamp_difference_ns <= MAX_TIMESTAMP_DIFFERENCE_NS
+        if timestamp_difference_ns > MAX_TIMESTAMP_DIFFERENCE_NS:
+            # without this a clock mismatch (e.g. PX4 on wall time) silently stops all following
+            self.get_logger().warning(
+                f"dropping target estimate: {timestamp_difference_ns / 1e6:.0f} ms from drone state",
+                throttle_duration_sec=2.0,
+            )
+            return False
+
+        return True
 
     def on_target_lock(self, msg: TargetLock):
         """callback to propagate target state based on current msg target lock"""
