@@ -273,6 +273,19 @@ def detect_people(model: "YOLO", img_rgb: np.ndarray, min_confidence: float) -> 
     return people
 
 
+def select_target(people: list[Detection], img_height: int, edge_margin_px: int) -> Detection | None:
+    """the one person to follow: the most confident box whose feet are in the picture. None if there is none.
+    only the bottom edge matters: the estimator projects the bottom-centre pixel onto the ground,
+    a cut-off head changes nothing and a side-clipped person still pulls the drone's heading back."""
+
+    usable = [p for p in people if p.y + p.height <= img_height - edge_margin_px]
+
+    if not usable:
+        return None
+
+    return max(usable, key=lambda p: p.confidence)
+
+
 
 def draw_detection(
     img_rgb: np.ndarray,
