@@ -1,8 +1,11 @@
-FROM ros:humble-ros-base
+# pinned so every machine builds on the same base image
+FROM ros:humble-ros-base@sha256:a18afd4a42ad603579d03b9012385dfeaf2e848423f0a6c41699766e7849c86c
 
 SHELL ["/bin/bash", "-c"]
 
-RUN useradd -u 1000 -d /home/bawars -m bawars
+# match the host user so the mounted ros2_ws stays writable: --build-arg USER_UID=$(id -u)
+ARG USER_UID=1000
+RUN useradd -u ${USER_UID} -d /home/bawars -m bawars
 
 RUN apt-get update \
 	&& apt-get install -y sudo wget git neovim \
@@ -58,7 +61,9 @@ RUN echo "source /opt/ros/humble/setup.bash" >> ~/.bashrc \
     && echo "[ -f /ros2_ws/install/setup.bash ] && source /ros2_ws/install/setup.bash" >> ~/.bashrc \
     && echo "alias cb='cd /ros2_ws && colcon build && source /ros2_ws/install/setup.bash'" >> ~/.bashrc
 
-RUN git clone -b release/1.17 https://github.com/PX4/px4_msgs.git --recursive /opt/ros2_deps/src/px4_msgs 
+# release/1.17 moves, so pin the commit
+RUN git clone -b release/1.17 https://github.com/PX4/px4_msgs.git --recursive /opt/ros2_deps/src/px4_msgs \
+    && git -C /opt/ros2_deps/src/px4_msgs checkout 86d8239e962f6939e05c3737784f60c02fa884db
 
 WORKDIR /opt/ros2_deps
 
