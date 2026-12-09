@@ -30,8 +30,8 @@ def generate_launch_description():
         package='ros_gz_bridge',
         executable='parameter_bridge',
         name = 'odometry_bridge',
-        arguments=['/model/target_box/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry'],
-        remappings=[('/model/target_box/odometry', '/eval/target_truth')]
+        arguments=['/model/target_person/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry'],
+        remappings=[('/model/target_person/odometry', '/eval/target_truth')]
     )
 
 
