@@ -71,3 +71,18 @@ RUN . /opt/ros/humble/setup.bash && colcon build
 
 
 RUN pip uninstall -y numpy
+
+
+# person detector: torch built for CUDA 12.1 (driver 535 supports up to 12.2);
+# numpy below 2 because ROS Humble's cv_bridge was built against numpy 1.x
+RUN python3 -m pip install --user --no-cache-dir \
+        torch==2.5.1 torchvision==0.20.1 "numpy<2" \
+        --index-url https://download.pytorch.org/whl/cu121 \
+    && python3 -m pip install --user --no-cache-dir \
+        "numpy<2" "opencv-python<4.12" ultralytics==8.4.193 \
+    && python3 -c "from ultralytics import settings; settings.update(sync=False)"
+
+# pretrained person model, kept in the image
+RUN mkdir -p /opt/models \
+    && wget -q -O /opt/models/yolo11n.pt \
+        https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt
