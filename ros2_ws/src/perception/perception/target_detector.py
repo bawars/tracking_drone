@@ -11,12 +11,11 @@ from cv_bridge import CvBridge
 
 from sensor_msgs.msg import Image
 from drone_interfaces.msg import TargetMeasurement, TargetLock
-from rcl_interfaces.msg import SetParametersResult
 
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 
-from perception.perception_constants import H_DEFAULT, S_DEFAULT, V_DEFAULT, H_LIMITS, SV_LIMITS, H_LOW, H_HIGH, S_LOW, S_HIGH, V_LOW, V_HIGH, LOST_TIMEOUT
+from perception.perception_constants import LOST_TIMEOUT
 
 
 from typing import NamedTuple, TYPE_CHECKING
@@ -63,186 +62,59 @@ class TargetDetector(Node):
 
         self.bridge = CvBridge()    # opencv - ros bridge
 
-        #hsv threshold values
-        self.declare_parameter(H_LOW, H_DEFAULT[0]) # h
-        self.declare_parameter(H_HIGH, H_DEFAULT[1])
+        self.declare_parameter('model_path', '/opt/models/yolo11n.pt')
+        self.declare_parameter('min_confidence', 0.5)
+        self.declare_parameter('edge_margin_px', 5)    # feet closer than this to the bottom edge count as cut off
+        self.min_confidence = self.get_parameter('min_confidence').value
+        self.edge_margin_px = self.get_parameter('edge_margin_px').value
 
-        self.declare_parameter(S_LOW, S_DEFAULT[0]) # s
-        self.declare_parameter(S_HIGH, S_DEFAULT[1])
+        from ultralytics import YOLO    # imported here so loading this file doesn't pull in torch
+        self.model = YOLO(self.get_parameter('model_path').value)
 
-        self.declare_parameter(V_LOW, V_DEFAULT[0]) # v
-        self.declare_parameter(V_HIGH, V_DEFAULT[1])
-
-
-        self._hsv_config = {
-            H_LOW:  self.get_parameter(H_LOW).value,
-            H_HIGH: self.get_parameter(H_HIGH).value,
-            S_LOW: self.get_parameter(S_LOW).value,
-            S_HIGH: self.get_parameter(S_HIGH).value,
-            V_LOW: self.get_parameter(V_LOW).value,
-            V_HIGH:  self.get_parameter(V_HIGH).value
-        }
-        
-        # validate initial hsv config
-        if not self._valid_hsv_config(self._hsv_config):
-            raise ValueError(f"Invalid startup HSV parameters: {self._hsv_config}")
-
-        # if hsv config valid, --> build lb, ub arrays
-        self._build_hsv_arrays()
-
-        self.add_on_set_parameters_callback(self.on_parameter_change)
-        
-
-
-
-    def _build_hsv_arrays(self) -> None:
-
-        self._lb_hsv = np.array(
-            [
-            self._hsv_config[H_LOW],
-            self._hsv_config[S_LOW],
-            self._hsv_config[V_LOW],
-            ])
-
-
-        self._ub_hsv = np.array(
-            [
-            self._hsv_config[H_HIGH],
-            self._hsv_config[S_HIGH],
-            self._hsv_config[V_HIGH],
-            ])
-
-
-
-
-    def on_parameter_change(self, proposed_parameters) -> SetParametersResult:
-
-        candidate_config = self._hsv_config.copy()
-
-        for param in proposed_parameters:
-
-            if param.name in candidate_config:
-                candidate_config[param.name] = param.value
-
-        if not self._valid_hsv_config(candidate_config):
-            return SetParametersResult(successful = False, reason = "HSV configuration invalid")
-
-        self._hsv_config = candidate_config
-        self._build_hsv_arrays()      
-
-        return SetParametersResult(successful=True)
-
-
-    def _valid_hsv_config(self, config: dict) -> None:
-        """helper to validate hsv configs at startup and runtime"""
-
-        return (
-            H_LIMITS[0] <= config[H_LOW] <= config[H_HIGH] <= H_LIMITS[1]
-            and
-            SV_LIMITS[0] <= config[S_LOW] <= config[S_HIGH] <= SV_LIMITS[1]
-            and
-            SV_LIMITS[0] <= config[V_LOW] <= config[V_HIGH] <= SV_LIMITS[1]
-            )
-
+        # one blank frame now: a bad model path or GPU problem fails at startup,
+        # and the first real frame isn't slowed down by the GPU warming up
+        detect_people(self.model, np.zeros((360, 640, 3), dtype=np.uint8), self.min_confidence)
 
 
     def on_image(self, image_msg: Image) -> None:
-        """callback method for subscribing to camera image and publishing it 
-        as TargetMeasurement along with annotated image.
+        """camera image in --> the chosen person's box (TargetMeasurement) and the lock out.
+        /target_lock means: some usable person was seen in the last LOST_TIMEOUT seconds,
+        not that it is the same person as before. ROS boundary"""
 
-        pixel in --> ROI + confidence + annotation out;
-        ROS boundary"""
-
-        img_rgb = self.bridge.imgmsg_to_cv2(image_msg, desired_encoding = 'rgb8') # convert msg to array    # notice, RGB order. opencv has BGR order
-                
+        img_rgb = self.bridge.imgmsg_to_cv2(image_msg, desired_encoding = 'rgb8') # RGB order; opencv uses BGR
         img_time_s = Time.from_msg(image_msg.header.stamp).nanoseconds * 1e-9
 
+        people = detect_people(self.model, img_rgb, self.min_confidence)
+        detection = select_target(people, img_rgb.shape[0], self.edge_margin_px)
 
-        detection = detect(
-            img_rgb= img_rgb,
-            lower_hsv = self._lb_hsv,
-            upper_hsv = self._ub_hsv,
-        )
-        
-        # save last valid detection time (target fully in frame)
         if detection is not None:
-            self.last_detection_time_s = img_time_s 
-        
-        # initiate msg to stream if target is locked onto or not
+            self.last_detection_time_s = img_time_s
+
         lock_msg = TargetLock()
         lock_msg.header = image_msg.header
-        
-        # stamp if target is locked onto or not (True or False)
-        lock_msg.target_locked = is_target_locked(current_time_s = img_time_s, 
-                                        last_detection_time_s = self.last_detection_time_s, 
+        lock_msg.target_locked = is_target_locked(current_time_s = img_time_s,
+                                        last_detection_time_s = self.last_detection_time_s,
                                         timeout_s = LOST_TIMEOUT)
-
         self.target_lock_publisher.publish(lock_msg)
 
-            
+        # debug view only while someone watches it; the plain frame when nobody is chosen so the view never freezes
+        if self.target_annotation_publisher.get_subscription_count() > 0:
+            shown = img_rgb if detection is None else draw_detection(img_rgb, detection)
+            annotated_msg = self.bridge.cv2_to_imgmsg(shown, encoding='rgb8')
+            annotated_msg.header = image_msg.header
+            self.target_annotation_publisher.publish(annotated_msg)
+
         if detection is None:
-            self.get_logger().debug("No target detected")
             return
 
-        annotated_rgb = draw_detection(img_rgb, detection)
-        annotated_msg = self.bridge.cv2_to_imgmsg(annotated_rgb, encoding='rgb8')
-
-        annotated_msg.header = image_msg.header
-
         measurement = TargetMeasurement()
-        
         measurement.header = image_msg.header
         measurement.roi.x_offset = detection.x
         measurement.roi.y_offset = detection.y
         measurement.roi.width = detection.width
         measurement.roi.height = detection.height
-        measurement.confidence = detection.confidence 
-
+        measurement.confidence = detection.confidence
         self.target_measurement_publisher.publish(measurement)
-        self.target_annotation_publisher.publish(annotated_msg)
-
-
-
-
-
-def detect(
-    img_rgb: np.ndarray,
-    lower_hsv: np.ndarray,
-    upper_hsv: np.ndarray,
-    ) -> Detection | None:
-    """standalone function for detecting target ROI and confidence"""
-
-
-    img_hsv = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2HSV)  # turn rbg into hsv
-
-    mask = cv2.inRange(img_hsv, lower_hsv, upper_hsv) # apply mask to objects in our defined hsv_span (hsv arrays)
-
-    contours, _ = cv2.findContours(image = mask, mode = cv2.RETR_EXTERNAL, method = cv2.CHAIN_APPROX_SIMPLE) # returns a list of all distinct contours (and 2nd output _ is image topology)
-
-    if not contours:
-        return None
-
-    max_contour = max(contours, key=cv2.contourArea)   # sort contours by cv2 method contourArea, grab maximal one
-    x,y,w,h = cv2.boundingRect(max_contour)     # highlight ROI; x,y offsets + width and height
-
-    img_height, img_width = img_rgb.shape[:2]    # image dimensions 
-
-    # check if box touches any frame edges (i.e. fully in frame or not)
-    if (
-        x == 0
-        or y == 0
-        or x + w == img_width
-        or y + h == img_height
-        ):
-        return None
-
-
-
-    contour_area = cv2.contourArea(max_contour)
-    box_area = w*h
-    confidence = float(contour_area / box_area)    # TEMPORARY confidence proxy; not final 
-
-    return Detection(x = x, y=y, width = w, height = h, confidence = confidence)
 
 
 
