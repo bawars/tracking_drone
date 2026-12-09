@@ -1,3 +1,5 @@
+import math
+
 import rclpy
 from rclpy.node import Node
 
@@ -17,7 +19,10 @@ from rclpy.time import Time
 from perception.perception_constants import H_DEFAULT, S_DEFAULT, V_DEFAULT, H_LIMITS, SV_LIMITS, H_LOW, H_HIGH, S_LOW, S_HIGH, V_LOW, V_HIGH, LOST_TIMEOUT
 
 
-from typing import NamedTuple
+from typing import NamedTuple, TYPE_CHECKING
+
+if TYPE_CHECKING:   # only for the type hint; the node loads the model itself
+    from ultralytics import YOLO
 
 
 class Detection(NamedTuple):
@@ -238,6 +243,34 @@ def detect(
     confidence = float(contour_area / box_area)    # TEMPORARY confidence proxy; not final 
 
     return Detection(x = x, y=y, width = w, height = h, confidence = confidence)
+
+
+
+def detect_people(model: "YOLO", img_rgb: np.ndarray, min_confidence: float) -> list[Detection]:
+    """Return person detections that pass the model's confidence threshold, as whole-pixel boxes in the original image."""
+    
+    img_bgr = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2BGR)   # YOLO wants OpenCV's BGR order
+    result = model.predict(img_bgr, classes=[0], conf=min_confidence, verbose=False)[0]   # COCO class 0 = person
+
+    img_height, img_width = img_rgb.shape[:2]
+    people = []
+
+    for corners, confidence in zip(result.boxes.xyxy.tolist(), result.boxes.conf.tolist()):
+        if not all(math.isfinite(value) for value in (*corners, confidence)):
+            continue
+
+        left, top, right, bottom = corners
+        left, right = min(max(left, 0.0), img_width), min(max(right, 0.0), img_width)    # clip to the image
+        top, bottom = min(max(top, 0.0), img_height), min(max(bottom, 0.0), img_height)
+
+        x, y = round(left), round(top)
+        width, height = round(right) - x, round(bottom) - y
+        if width <= 0 or height <= 0:
+            continue
+
+        people.append(Detection(x=x, y=y, width=width, height=height, confidence=float(confidence)))
+
+    return people
 
 
 
