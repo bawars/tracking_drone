@@ -1,9 +1,21 @@
 diff --git a/Tools/simulation/gz/models/OakD-Lite/model.sdf b/Tools/simulation/gz/models/OakD-Lite/model.sdf
+index 15a418c..86a00f7 100644
 --- a/Tools/simulation/gz/models/OakD-Lite/model.sdf
 +++ b/Tools/simulation/gz/models/OakD-Lite/model.sdf
-@@ -37,4 +37,4 @@
+@@ -35,13 +35,13 @@
+         </geometry>
+       </collision>
        <sensor name="IMX214" type="camera">
 -        <gz_frame_id>camera_link</gz_frame_id>
 +        <gz_frame_id>camera_optical_frame</gz_frame_id>
          <pose>0.01233 -0.03 .01878 0 0 0</pose>
          <camera>
+           <horizontal_fov>1.204</horizontal_fov>
+           <image>
+-            <width>1920</width>
+-            <height>1080</height>
++            <width>640</width>
++            <height>360</height>
+           </image>
+           <clip>
+             <near>0.1</near>
