@@ -18,3 +18,19 @@
 - **Next:** less lag (about 1.5 s now), losing and re-finding the person, and keeping the right person when someone else crosses.
 
 Everything runs in the Docker image defined in `Dockerfile` (`docker/run.sh` starts it). Setup notes will follow.
+
+
+### Starting PX4
+
+Inside the container:
+
+    cd /home/bawars/PX4-Autopilot
+    PX4_GZ_STANDALONE=1 PX4_GZ_WORLD=tracking make px4_sitl gz_x500_depth
+
+On the first start in a new container, type these at `pxh>`, then restart PX4 so they take effect:
+
+    param set NAV_DLL_ACT 0
+    param set UXRCE_DDS_SYNCT 0
+    param set SENS_MAG_AUTOCAL 0
+
+`SENS_MAG_AUTOCAL 0` stops PX4 from saving a learned magnetometer offset when it disarms. A saved offset survives restarts in the same container and adds heading error.
