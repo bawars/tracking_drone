@@ -34,9 +34,6 @@ class TargetEstimator(Node):
         
         super().__init__('target_estimator')
 
-        self.declare_parameter('target_centre_height_m', 1.0)
-        self.target_centre_height_m = self.get_parameter('target_centre_height_m').value
-
         self.declare_parameter('filter.sigma_m', SIGMA_M)
         self.declare_parameter('filter.sigma_a', SIGMA_A)
         self.declare_parameter('filter.sigma_v', SIGMA_V)
@@ -205,11 +202,8 @@ class TargetEstimator(Node):
         if foot_point_enu is None:
             return None
 
-        # the ray hits where the target touches the ground; we lift that point up to the target's centre.
-        # z must stay the centre: mission controller flies at this height (ground z = flies into the ground)
-        target_centre_enu = foot_point_enu + np.array([0.0, 0.0, self.target_centre_height_m])
-
-        return target_centre_enu
+        # the ray hits where the person's feet touch the ground; the mission adds its own follow height
+        return foot_point_enu
         
 
     def _build_estimate_msg(self, stamp, z) -> TargetEstimate:
