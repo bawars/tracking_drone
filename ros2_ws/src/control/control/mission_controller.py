@@ -14,8 +14,8 @@ from geometry_msgs.msg import Point
 
 from enum import IntEnum
 
-from control.control_constants import FRAME_ID_MAP, STANDOFF, MAX_TIMESTAMP_DIFFERENCE_NS
-from control.geometry import get_yaw, get_standoff_point_xy, get_unit_direction, limit_step
+from control.control_constants import FRAME_ID_MAP, MAX_TIMESTAMP_DIFFERENCE_NS
+from control.geometry import get_yaw, get_standoff_point_xy, get_unit_direction, limit_step, follow_standoff_m
 
 class Mode(IntEnum):
     SEARCHING = TrackingState.SEARCHING
@@ -34,7 +34,6 @@ class MissionController(Node):
         super().__init__('mission_controller')
 
 
-
         self.declare_parameter('min_lock_s', 0.8)
         self.declare_parameter('give_up_s', 3.0)
         self.declare_parameter('search_rate_dps', 20.0)
@@ -48,6 +47,16 @@ class MissionController(Node):
         self.max_step_m = self.get_parameter('max_step_m').value
         self.full_turn_s = 360.0 / self.get_parameter('search_rate_dps').value
         self.home_radius_m = self.get_parameter('home_radius_m').value
+
+        # fly follow_height_m above the person's feet, far enough back to look down at them
+        # at view_angle_deg; equal to the camera tilt puts the feet mid-frame
+        self.declare_parameter('follow_height_m', 3.0)
+        self.declare_parameter('view_angle_deg', 30.0)
+        self.follow_height_m = self.get_parameter('follow_height_m').value
+        self.standoff_m = follow_standoff_m(
+            self.follow_height_m,
+            math.radians(self.get_parameter('view_angle_deg').value),
+        )
 
 
         self.home_position: tuple[float, float, float] | None = None
@@ -327,10 +336,10 @@ class MissionController(Node):
                                             target_x = tx, 
                                             target_y = ty, 
                                             unit_direction = direction, 
-                                            standoff_distance = STANDOFF,
+                                            standoff_distance = self.standoff_m,
                                             )
 
-        standoff_z = tz
+        standoff_z = tz + self.follow_height_m   # tz is the ground under the person's feet
 
         yaw = get_yaw(vy, vx)
 
