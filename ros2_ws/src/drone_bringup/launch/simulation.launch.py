@@ -22,9 +22,16 @@ def generate_launch_description():
 
 
     launch_description.add_action(DeclareLaunchArgument(
+        'follow_height_m',
+        default_value='3.0',
+        description='height above the person to follow at, in metre (with a decimal point)',
+    ))
+
+    # take off straight to the follow height so the tilted camera sees the whole person before the first lock
+    launch_description.add_action(DeclareLaunchArgument(
         'takeoff_height_m',
-        default_value='1.7',
-        description='hover height after takeoff, in metre (with a decimal point)',
+        default_value=LaunchConfiguration('follow_height_m'),
+        description='hover height after takeoff, in metre (with a decimal point); defaults to follow_height_m',
     ))
 
 
@@ -147,7 +154,10 @@ def generate_launch_description():
     mission_controller_node = Node(
         package = 'control',
         executable = 'mission_controller',
-        parameters = [{'use_sim_time': True}],
+        parameters = [{
+            'use_sim_time': True,
+            'follow_height_m': LaunchConfiguration('follow_height_m'),
+        }],
     )
     ##################################################
     ### TRANSFORM(s)
