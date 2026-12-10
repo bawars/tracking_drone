@@ -158,7 +158,7 @@ def generate_launch_description():
         executable = 'static_transform_publisher',
         arguments = [
             '--x', '0.120', '--y', '0.030', '--z', '0.002',
-            '--yaw', '0', '--pitch', '0', '--roll', '0',
+            '--yaw', '0', '--pitch', '0.5236', '--roll', '0',
             '--frame-id', 'base_link', '--child-frame-id', 'camera_link'
         ]
     )

@@ -1,0 +1,18 @@
+--- a/Tools/simulation/gz/models/x500_depth/model.sdf
++++ b/Tools/simulation/gz/models/x500_depth/model.sdf
+@@ -6,12 +6,12 @@
+     </include>
+     <include merge='true'>
+       <uri>model://OakD-Lite</uri>
+-      <pose>.12 .03 .242 0 0 0</pose>
++      <pose>.12 .03 .242 0 0.5236 0</pose>
+     </include>
+     <joint name="CameraJoint" type="fixed">
+       <parent>base_link</parent>
+       <child>camera_link</child>
+-      <pose relative_to="base_link">.12 .03 .242 0 0 0</pose>
++      <pose relative_to="base_link">.12 .03 .242 0 0.5236 0</pose>
+     </joint>
+   </model>
+ </sdf>
+ 

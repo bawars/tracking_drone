@@ -86,3 +86,8 @@ RUN python3 -m pip install --user --no-cache-dir \
 RUN mkdir -p /opt/models \
     && wget -q -O /opt/models/yolo11n.pt \
         https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt
+
+
+# tilt camera 30deg down for higher altitude runs
+COPY docker/patches/px4-x500-camera-tilt.patch /tmp/px4-x500-camera-tilt.patch
+RUN git -C /home/bawars/PX4-Autopilot apply /tmp/px4-x500-camera-tilt.patch
