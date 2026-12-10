@@ -79,6 +79,8 @@ def build_trajectory_setpoint(setpoint: Setpoint, timestamp_us: int) -> Trajecto
     msg = TrajectorySetpoint()
     msg.timestamp = timestamp_us
     msg.position = setpoint.position
+    # with a position set, PX4 adds this velocity on top of its position correction
+    msg.velocity = [float('nan')] * 3 if setpoint.velocity is None else setpoint.velocity
     msg.yaw = float('nan') if setpoint.yaw_rad is None else setpoint.yaw_rad
     msg.yawspeed = float('nan') if setpoint.yaw_rate_radps is None else setpoint.yaw_rate_radps
     return msg
