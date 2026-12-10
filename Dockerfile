@@ -91,3 +91,7 @@ RUN mkdir -p /opt/models \
 # tilt camera 30deg down for higher altitude runs
 COPY docker/patches/px4-x500-camera-tilt.patch /tmp/px4-x500-camera-tilt.patch
 RUN git -C /home/bawars/PX4-Autopilot apply /tmp/px4-x500-camera-tilt.patch
+
+# gz magnetometer in the body frame and in tesla (gz-sim #2460), so pitch no longer turns the heading
+COPY docker/patches/px4-gz-magnetometer.patch /tmp/px4-gz-magnetometer.patch
+RUN git -C /home/bawars/PX4-Autopilot apply /tmp/px4-gz-magnetometer.patch
