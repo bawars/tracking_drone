@@ -6,7 +6,8 @@ from rclpy.executors import MultiThreadedExecutor
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from sensor_msgs.msg import CameraInfo
+from sensor_msgs.msg import CameraInfo, RegionOfInterest
+from std_msgs.msg import Header
 from drone_interfaces.msg import TargetMeasurement, TargetEstimate, TargetLock
 
 from rclpy.qos import qos_profile_sensor_data
@@ -37,6 +38,10 @@ class TargetEstimator(Node):
         self.declare_parameter('filter.sigma_m', SIGMA_M)
         self.declare_parameter('filter.sigma_a', SIGMA_A)
         self.declare_parameter('filter.sigma_v', SIGMA_V)
+        self.declare_parameter('selection.gate_m', 1.0)            # nearest person must be this close to the prediction
+        self.declare_parameter('selection.clear_margin_m', 0.7)    # and this much closer than the next person
+        self.gate_m = self.get_parameter('selection.gate_m').value
+        self.clear_margin_m = self.get_parameter('selection.clear_margin_m').value
 
         #subscribers
         self.camera_info_subscriber = self.create_subscription(msg_type = CameraInfo,
@@ -121,21 +126,21 @@ class TargetEstimator(Node):
         return tf_object
 
 
-    def _measure_target_centre(self, measurement_msg: TargetMeasurement) -> np.ndarray | None:
-        
-        """Helper function for mapping out the centre of our target coming in via TargetMeasurement msg"""
+    def _measure_target_centre(self, roi: RegionOfInterest, header: Header) -> np.ndarray | None:
 
-        img_time = Time.from_msg(measurement_msg.header.stamp)
+        """Helper function for mapping one person box from a TargetMeasurement msg onto the ground (map frame)"""
+
+        img_time = Time.from_msg(header.stamp)
 
         if None in (self.fx, self.fy, self.cx, self.cy):
             return None
 
 
         #calculate ROI pixels (u,v)
-        width = measurement_msg.roi.width
-        height = measurement_msg.roi.height
-        x_offset = measurement_msg.roi.x_offset
-        y_offset = measurement_msg.roi.y_offset
+        width = roi.width
+        height = roi.height
+        x_offset = roi.x_offset
+        y_offset = roi.y_offset
 
         
         u, v = get_roi_px(width = width, height = height, x_offset = x_offset, y_offset = y_offset, x_frac = 0.5, y_frac = 1)
@@ -165,7 +170,7 @@ class TargetEstimator(Node):
         
         map_from_camera_tf = self._safe_tf_lookup(
                                             target_frame = FRAME_ID_MAP,
-                                            source_frame = measurement_msg.header.frame_id,
+                                            source_frame = header.frame_id,
                                             time = img_time,
                                             )
 
@@ -259,14 +264,29 @@ class TargetEstimator(Node):
 
     def on_target_measurement(self, measurement_msg: TargetMeasurement):
         
-        img_time = Time.from_msg(measurement_msg.header.stamp)
+        img_time_s = Time.from_msg(measurement_msg.header.stamp).nanoseconds / 1e9
 
-        target_centre_enu = self._measure_target_centre(measurement_msg = measurement_msg)
-        
-        if target_centre_enu is None:
+        # ground point of every usable person; a box that can't be projected is left out
+        candidates = []
+        for roi, confidence in zip(measurement_msg.rois, measurement_msg.confidences):
+            foot_point_enu = self._measure_target_centre(roi = roi, header = measurement_msg.header)
+            if foot_point_enu is not None:
+                candidates.append((foot_point_enu, confidence))
+
+        if not candidates:
             return
 
-        img_time_s = img_time.nanoseconds / 1e9
+        predicted_xy = self.target_filter.predicted_position(img_time_s)
+
+        if predicted_xy is None:
+            # nothing to compare with yet (first lock or after a reset): the most confident person, as before
+            target_centre_enu = max(candidates, key=lambda candidate: candidate[1])[0]
+        else:
+            index = select_nearest([(point[0], point[1]) for point, _ in candidates], predicted_xy,
+                                   gate_m = self.gate_m, clear_margin_m = self.clear_margin_m)
+            if index is None:
+                return    # no clear match: the filter is not updated and no estimate goes out
+            target_centre_enu = candidates[index][0]
 
         # saving unfiltered measurement for debugging
         target_raw = PointStamped()
@@ -370,6 +390,38 @@ def intersect_ray_with_horizontal_plane(
 
 
     return origin_enu + distance_along_ray * direction_enu
+
+
+
+def select_nearest(
+    candidates_xy: list[tuple[float, float]],
+    predicted_xy: tuple[float, float],
+    *,
+    gate_m: float,
+    clear_margin_m: float,
+) -> int | None:
+    """index of the candidate nearest the predicted target position, None when the nearest is outside
+    gate_m or not at least clear_margin_m closer than the runner-up.
+    the runner-up counts even outside the gate: someone just past it still makes the match unclear."""
+
+    distances = sorted(
+        (float(np.hypot(x - predicted_xy[0], y - predicted_xy[1])), index)
+        for index, (x, y) in enumerate(candidates_xy)
+        if np.isfinite(x) and np.isfinite(y)
+    )
+
+    if not distances:
+        return None
+
+    best_m, best_index = distances[0]
+
+    if best_m > gate_m:
+        return None
+
+    if len(distances) > 1 and distances[1][0] - best_m < clear_margin_m:
+        return None
+
+    return best_index
 
 
 

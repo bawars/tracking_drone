@@ -1,4 +1,3 @@
 std_msgs/Header header
-sensor_msgs/RegionOfInterest roi
-float32 confidence # a float [0(=no conf),1(=max. confi)] ascribing certainty measure for the detected region of interest in an image frame (of the target)
-
+sensor_msgs/RegionOfInterest[] rois # every usable person box in one image; the estimator picks the target by position
+float32[] confidences # one per box, same order: [0(=no conf),1(=max. confi)]

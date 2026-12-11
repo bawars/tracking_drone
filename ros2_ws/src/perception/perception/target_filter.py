@@ -53,6 +53,16 @@ class KalmanFilter:
     def velocity_covariance(self) -> np.ndarray:
         return self._P[2:4, 2:4]
 
+    def predicted_position(self, t: float) -> tuple[float, float] | None:
+        """where the target should be at time t at constant velocity, without changing the filter.
+        None before the first measurement or for a t before the last one (no predicting backward)."""
+
+        if self._x is None or t < self._last_time:
+            return None
+
+        dt = t - self._last_time
+        return float(self._x[0] + dt * self._x[2]), float(self._x[1] + dt * self._x[3])
+
 
     def _initialize(self, 
         *,

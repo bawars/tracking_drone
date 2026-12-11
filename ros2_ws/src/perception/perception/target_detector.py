@@ -9,7 +9,7 @@ import numpy as np
 
 from cv_bridge import CvBridge
 
-from sensor_msgs.msg import Image
+from sensor_msgs.msg import Image, RegionOfInterest
 from drone_interfaces.msg import TargetMeasurement, TargetLock
 
 from rclpy.qos import qos_profile_sensor_data
@@ -85,9 +85,9 @@ class TargetDetector(Node):
         img_time_s = Time.from_msg(image_msg.header.stamp).nanoseconds * 1e-9
 
         people = detect_people(self.model, img_rgb, self.min_confidence)
-        detection = select_target(people, img_rgb.shape[0], self.edge_margin_px)
+        usable = select_target(people, img_rgb.shape[0], self.edge_margin_px)
 
-        if detection is not None:
+        if usable:
             self.last_detection_time_s = img_time_s
 
         lock_msg = TargetLock()
@@ -97,23 +97,25 @@ class TargetDetector(Node):
                                         timeout_s = LOST_TIMEOUT)
         self.target_lock_publisher.publish(lock_msg)
 
-        # debug view only while someone watches it; the plain frame when nobody is chosen so the view never freezes
+        # debug view only while someone watches it; the plain frame when nobody is usable so the view never freezes
         if self.target_annotation_publisher.get_subscription_count() > 0:
-            shown = img_rgb if detection is None else draw_detection(img_rgb, detection)
+            shown = img_rgb
+            for detection in usable:
+                shown = draw_detection(shown, detection)
             annotated_msg = self.bridge.cv2_to_imgmsg(shown, encoding='rgb8')
             annotated_msg.header = image_msg.header
             self.target_annotation_publisher.publish(annotated_msg)
 
-        if detection is None:
+        if not usable:
             return
 
         measurement = TargetMeasurement()
         measurement.header = image_msg.header
-        measurement.roi.x_offset = detection.x
-        measurement.roi.y_offset = detection.y
-        measurement.roi.width = detection.width
-        measurement.roi.height = detection.height
-        measurement.confidence = detection.confidence
+        for detection in usable:
+            roi = RegionOfInterest(x_offset=detection.x, y_offset=detection.y,
+                                   width=detection.width, height=detection.height)
+            measurement.rois.append(roi)
+            measurement.confidences.append(detection.confidence)
         self.target_measurement_publisher.publish(measurement)
 
 
@@ -145,17 +147,13 @@ def detect_people(model: "YOLO", img_rgb: np.ndarray, min_confidence: float) -> 
     return people
 
 
-def select_target(people: list[Detection], img_height: int, edge_margin_px: int) -> Detection | None:
-    """the one person to follow: the most confident box whose feet are in the picture. None if there is none.
+def select_target(people: list[Detection], img_height: int, edge_margin_px: int) -> list[Detection]:
+    """the people the target can be chosen from: every box whose feet are in the picture, in detection order.
     only the bottom edge matters: the estimator projects the bottom-centre pixel onto the ground,
-    a cut-off head changes nothing and a side-clipped person still pulls the drone's heading back."""
+    a cut-off head changes nothing and a side-clipped person still pulls the drone's heading back.
+    the estimator picks the target among them by position."""
 
-    usable = [p for p in people if p.y + p.height <= img_height - edge_margin_px]
-
-    if not usable:
-        return None
-
-    return max(usable, key=lambda p: p.confidence)
+    return [p for p in people if p.y + p.height <= img_height - edge_margin_px]
 
 
 
