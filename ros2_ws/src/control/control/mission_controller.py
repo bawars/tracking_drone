@@ -39,6 +39,7 @@ class MissionController(Node):
         self.declare_parameter('search_rate_dps', 20.0)
         self.declare_parameter('max_step_m', 2.0)
         self.declare_parameter('home_radius_m', 0.3)
+        self.declare_parameter('land_max_speed_mps', 0.2)
 
         #retrieve param vars
         self.min_lock_s = self.get_parameter('min_lock_s').value
@@ -47,6 +48,7 @@ class MissionController(Node):
         self.max_step_m = self.get_parameter('max_step_m').value
         self.full_turn_s = 360.0 / self.get_parameter('search_rate_dps').value
         self.home_radius_m = self.get_parameter('home_radius_m').value
+        self.land_max_speed_mps = self.get_parameter('land_max_speed_mps').value
 
         # fly follow_height_m above the person's feet, far enough back to look down at them
         # at view_angle_deg; equal to the camera tilt puts the feet mid-frame
@@ -70,6 +72,7 @@ class MissionController(Node):
 
         self.latest_drone_position: Point | None = None
         self.latest_drone_timestamp: TimeMsg | None = None
+        self.latest_drone_speed_mps: float = math.inf   # horizontal; inf until the first drone state, so no landing
         self.is_drone_ready: bool = False
 
         self.latest_target: tuple[float, float, float] | None = None
@@ -209,6 +212,8 @@ class MissionController(Node):
             full_turn_s = self.full_turn_s,
             home_distance_m = home_distance_m,
             home_radius_m = self.home_radius_m,
+            drone_speed_mps = self.latest_drone_speed_mps,
+            land_max_speed_mps = self.land_max_speed_mps,
         )
 
         if mode != self.current_mode:
@@ -256,6 +261,7 @@ class MissionController(Node):
         
         self.latest_drone_position = msg.pose.position
         self.latest_drone_timestamp = msg.header.stamp
+        self.latest_drone_speed_mps = math.hypot(msg.velocity.x, msg.velocity.y)
 
 
     def on_drone_readiness(self, msg: DroneReadiness):
@@ -452,6 +458,8 @@ def next_mode(*,
             full_turn_s: float,
             home_distance_m: float,
             home_radius_m: float,
+            drone_speed_mps: float,
+            land_max_speed_mps: float,
             ) -> int:
 
             if mode == Mode.SEARCHING:
@@ -462,7 +470,8 @@ def next_mode(*,
                     return Mode.GOING_HOME
             
             elif mode == Mode.GOING_HOME:
-                if home_distance_m <= home_radius_m:
+                # px4 lands a braking distance ahead if still moving, so wait until slow over home
+                if home_distance_m <= home_radius_m and drone_speed_mps <= land_max_speed_mps:
                     return Mode.LANDING
 
             elif mode == Mode.TRACKING:
