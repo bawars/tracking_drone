@@ -58,6 +58,10 @@ class MissionController(Node):
             math.radians(self.get_parameter('view_angle_deg').value),
         )
 
+        # send the person's estimated velocity with the position so PX4 keeps pace instead of trailing it
+        self.declare_parameter('velocity_feedforward', False)
+        self.velocity_feedforward = self.get_parameter('velocity_feedforward').value
+
 
         self.home_position: tuple[float, float, float] | None = None
         self.search_started_at_s: float | None = None
@@ -69,6 +73,7 @@ class MissionController(Node):
         self.is_drone_ready: bool = False
 
         self.latest_target: tuple[float, float, float] | None = None
+        self.latest_target_velocity: tuple[float, float] | None = None   # map frame, m/s
 
 
         self.current_mode: Mode = Mode.SEARCHING
@@ -302,6 +307,10 @@ class MissionController(Node):
 
 
         self.latest_target = (tx, ty, tz)
+        self.latest_target_velocity = (
+                        msg.twist_estimate.twist.linear.x,
+                        msg.twist_estimate.twist.linear.y,
+                    )
 
 
 
@@ -356,6 +365,12 @@ class MissionController(Node):
         drone_cmd.yaw_mode = drone_cmd.YAW_MODE_ANGLE
         drone_cmd.yaw_rad_enu = yaw
 
+        # only while TRACKING: in LOST the last velocity is stale and would push the drone past the setpoint
+        if self.velocity_feedforward and self.current_mode == Mode.TRACKING and self.latest_target_velocity is not None:
+            drone_cmd.use_velocity = True
+            drone_cmd.velocity_cmd.x, drone_cmd.velocity_cmd.y = self.latest_target_velocity
+            drone_cmd.velocity_cmd.z = 0.0
+
         self._publish_command(drone_cmd)
 
 
@@ -407,6 +422,9 @@ class MissionController(Node):
         """one-off jobs that run once, on the tick a new mode starts"""
 
         self.search_started_at_s = None # fresh search  clock when entering new mode
+
+        if mode != Mode.TRACKING:
+            self.latest_target_velocity = None # only TRACKING sends it; after a re-lock wait for a fresh estimate
 
         if mode == Mode.SEARCHING:
             self.latest_target = None # new search --> forget old target
