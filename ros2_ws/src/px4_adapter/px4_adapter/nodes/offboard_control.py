@@ -284,8 +284,15 @@ class OffboardControl(Node):
         else:
             position_enu = None
 
+        if msg.use_velocity:
+            v = msg.velocity_cmd
+            velocity_enu = (v.x, v.y, v.z)
+        else:
+            velocity_enu = None
+
         command = SetpointCommand(
             position_enu=position_enu,
+            velocity_enu=velocity_enu,
             yaw_mode=yaw_mode,
             yaw_rad_enu=msg.yaw_rad_enu,
             yaw_rate_radps_enu=msg.yaw_rate_radps_enu,
