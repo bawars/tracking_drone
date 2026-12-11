@@ -34,6 +34,13 @@ def generate_launch_description():
         description='hover height after takeoff, in metre (with a decimal point); defaults to follow_height_m',
     ))
 
+    # off by default; 2e compares the same walk with it off and on
+    launch_description.add_action(DeclareLaunchArgument(
+        'velocity_feedforward',
+        default_value='false',
+        description='true sends the person\'s estimated velocity to PX4 along with the follow position',
+    ))
+
 
 
     ################################################
@@ -157,6 +164,7 @@ def generate_launch_description():
         parameters = [{
             'use_sim_time': True,
             'follow_height_m': LaunchConfiguration('follow_height_m'),
+            'velocity_feedforward': LaunchConfiguration('velocity_feedforward'),
         }],
     )
     ##################################################
