@@ -357,7 +357,9 @@ class MissionController(Node):
 
         drone_cmd = DroneCommand()
         
-        drone_cmd.use_position = True
+        # no lock: send no position so px4_adapter keeps the last one; recomputing it here would let the hold point
+        # slide around the standoff circle as the drone moves
+        drone_cmd.use_position = self.is_locked
         drone_cmd.position_cmd.x = standoff_x
         drone_cmd.position_cmd.y = standoff_y
         drone_cmd.position_cmd.z = standoff_z
