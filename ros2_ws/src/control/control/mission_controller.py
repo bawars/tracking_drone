@@ -40,6 +40,7 @@ class MissionController(Node):
         self.declare_parameter('max_step_m', 2.0)
         self.declare_parameter('home_radius_m', 0.3)
         self.declare_parameter('land_max_speed_mps', 0.2)
+        self.declare_parameter('stale_after_s', 0.5)
 
         #retrieve param vars
         self.min_lock_s = self.get_parameter('min_lock_s').value
@@ -49,6 +50,7 @@ class MissionController(Node):
         self.full_turn_s = 360.0 / self.get_parameter('search_rate_dps').value
         self.home_radius_m = self.get_parameter('home_radius_m').value
         self.land_max_speed_mps = self.get_parameter('land_max_speed_mps').value
+        self.stale_after_s = self.get_parameter('stale_after_s').value
 
         # fly follow_height_m above the person's feet, far enough back to look down at them
         # at view_angle_deg; equal to the camera tilt puts the feet mid-frame
@@ -83,9 +85,10 @@ class MissionController(Node):
         self.tracking_state_timer = self.create_timer(0.1, self.on_tracking_state_timer)
         
 
-        self.is_locked: bool = False  
-        self.lock_changed_at_s: float | None = None # stamp when target_lock last flipped
+        self.is_locked: bool = False
         self.latest_lock_s: float | None = None #stamp of the latest lock message
+        self.mission_locked: bool = False   # is_locked, but only while that image is fresh
+        self.mission_lock_changed_at_s: float | None = None # mission clock, so it keeps counting without messages
 
 
         #subscriptions
@@ -166,16 +169,8 @@ class MissionController(Node):
     def on_target_lock(self, msg: TargetLock):
         """callback to propagate target state based on current msg target lock"""
 
-        time_s = Time.from_msg(msg.header.stamp).nanoseconds * 1e-9
-
-        if self.latest_lock_s is None:
-            self.lock_changed_at_s = time_s
-
-        elif msg.target_locked != self.is_locked:
-            self.lock_changed_at_s = time_s
-
         self.is_locked = msg.target_locked
-        self.latest_lock_s = time_s
+        self.latest_lock_s = Time.from_msg(msg.header.stamp).nanoseconds * 1e-9
 
 
     def on_tracking_state_timer(self):
@@ -186,7 +181,15 @@ class MissionController(Node):
         now_s = self.get_clock().now().nanoseconds * 1e-9
 
 
-        lock_unchanged_for_s = self.latest_lock_s - self.lock_changed_at_s
+        self.mission_locked, self.mission_lock_changed_at_s = mission_lock(
+            is_locked = self.is_locked,
+            newest_image_s = self.latest_lock_s,
+            now_s = now_s,
+            stale_after_s = self.stale_after_s,
+            was_locked = self.mission_locked,
+            changed_at_s = self.mission_lock_changed_at_s,
+        )
+        lock_unchanged_for_s = now_s - self.mission_lock_changed_at_s
 
         if self.search_started_at_s is None:
             searching_for_s = 0.0
@@ -204,7 +207,7 @@ class MissionController(Node):
 
         mode = next_mode(
             mode = self.current_mode,
-            is_locked = self.is_locked,
+            is_locked = self.mission_locked,
             lock_unchanged_for_s = lock_unchanged_for_s,
             min_lock_s = self.min_lock_s,
             give_up_s = self.give_up_s,
@@ -365,7 +368,7 @@ class MissionController(Node):
         
         # no lock: send no position so px4_adapter keeps the last one; recomputing it here would let the hold point
         # slide around the standoff circle as the drone moves
-        drone_cmd.use_position = self.is_locked
+        drone_cmd.use_position = self.mission_locked
         drone_cmd.position_cmd.x = standoff_x
         drone_cmd.position_cmd.y = standoff_y
         drone_cmd.position_cmd.z = standoff_z
@@ -486,6 +489,26 @@ def next_mode(*,
                     return Mode.SEARCHING
 
             return mode
+
+
+def mission_lock(*,
+                is_locked: bool,
+                newest_image_s: float,
+                now_s: float,
+                stale_after_s: float,
+                was_locked: bool,
+                changed_at_s: float | None,
+                ) -> tuple[bool, float]:
+    """the detector's lock, but only while its newest image is fresh on the mission's own clock.
+    a stopped camera sends no more lock messages and a frozen one keeps the old stamp, so both go stale.
+    returns (locked, when locked last changed); all times in sim seconds"""
+
+    locked = is_locked and (now_s - newest_image_s) <= stale_after_s
+
+    if changed_at_s is None or locked != was_locked:
+        return locked, now_s
+
+    return locked, changed_at_s
 
 
 
